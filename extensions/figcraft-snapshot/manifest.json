@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "FigCraft Snapshot",
+  "version": "0.3.0",
+  "description": "One-click element capture with computed styles, AutoLayout, images, and SVGs for FigCraft.",
+  "icons": {
+    "128": "icon.png"
+  },
+  "permissions": ["activeTab", "scripting", "clipboardWrite"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "FigCraft Snapshot — Click to pick an element",
+    "default_icon": "icon.png"
+  }
+}

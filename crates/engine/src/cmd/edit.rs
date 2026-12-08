@@ -14,6 +14,8 @@ use crate::params::{
 use crate::{BatchStep, EngineError, Result, Session, bad, spec};
 
 mod clipboard;
+mod html_paste;
+pub use html_paste::looks_like_html;
 mod props;
 pub(crate) use props::font_warnings;
 pub(crate) use props::{edit_region_fills, fill_regions};
@@ -160,6 +162,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "{html (the clipboard's HTML) | data (base64 of the clipboard's design data, at most 256 MB), fileKey? (the Figma file the copy came from, with `data`; `html` carries it in its metadata; without one only a library key links instances to mains pasted earlier), parent?, x?, y?}  layers copied from another design app (a .fig canvas in the clipboard's HTML), read like a .fig file (best effort, with `warnings`), pasted as edit.paste pastes; `missingImages`: the names of pasted layers whose image the clipboard didn't carry (they show the missing-image placeholder)",
             true,
             paste_design_layers
+        ),
+        spec!(
+            "edit.pasteHtml",
+            "Paste HTML",
+            "{html (HTML/CSS markup), x?, y?, center?}",
+            true,
+            |s, p| html_paste::paste_html(s, p).map_err(|e| bad("edit.pasteHtml", &e))
         ),
         spec!("edit.pasteOver", "Paste over selection", "{}", true, paste_over),
         spec!(

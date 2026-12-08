@@ -121,6 +121,12 @@ pub fn paste(app: &mut FigApp, event_text: Option<&str>, at: Option<(f64, f64)>)
         // Our own marker for copied layers without a text/SVG mirror is never a text paste; when
         // the engine copy moved on it falls through to `edit.paste` (the only layers we still have).
         if let Some(text) = sys_text.filter(|t| !is_clipboard_marker(t)) {
+            if figcraft_engine::cmd::edit::looks_like_html(&text) {
+                if !dev_mode_refuses(app, "edit.paste") {
+                    app.run_user("edit.pasteHtml", json!({"html": text, "x": cx, "y": cy, "center": at.is_none()}));
+                }
+                return;
+            }
             return paste_text(app, &text, (cx, cy), at.is_none());
         }
     }
