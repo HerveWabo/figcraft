@@ -163,13 +163,8 @@ pub fn specs() -> Vec<CommandSpec> {
             true,
             paste_design_layers
         ),
-        spec!(
-            "edit.pasteHtml",
-            "Paste HTML",
-            "{html (HTML/CSS markup), x?, y?, center?}",
-            true,
-            |s, p| html_paste::paste_html(s, p).map_err(|e| bad("edit.pasteHtml", &e))
-        ),
+        spec!("edit.pasteHtml", "Paste HTML", "{html (HTML/CSS markup), x?, y?, center?}", true, |s, p| html_paste::paste_html(s, p)
+            .map_err(|e| bad("edit.pasteHtml", &e))),
         spec!("edit.pasteOver", "Paste over selection", "{}", true, paste_over),
         spec!(
             "edit.pasteReplace",

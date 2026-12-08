@@ -105,6 +105,42 @@ fn state_json(family: &str, state: &Download) -> Value {
     }
 }
 
+/// Queue a background download for `family` if the user has turned downloading fonts on and the
+/// family is in the font store's index (used after pasting HTML that references Google Fonts).
+/// Never turns downloading on and never blocks the caller.
+pub(crate) fn queue_download(family: &str) {
+    let family = family.trim();
+    if family.is_empty() || figcraft_text::has_family(family) {
+        return;
+    }
+    let key = family.to_lowercase();
+    if matches!(jobs().get(&key).map(|(_, st)| st), Some(Download::Running { .. } | Download::Installed)) {
+        return;
+    }
+    let index = index();
+    let Some(found) = index.family(family) else { return };
+    let Some(store) = store(Caller::Agent) else { return };
+    if store.network() != Network::On {
+        return;
+    }
+    let total: u64 = found.files.iter().map(|f| f.size).sum();
+    jobs().insert(key, (found.family.clone(), Download::Running { done: 0, total }));
+    let name = found.family.clone();
+    let spawned = std::thread::Builder::new().name("figcraft-font-download".into()).spawn(move || {
+        let result = store.install_family(index, found, &Cancel::new(), &mut |p| set(&name, Download::Running { done: p.done, total: p.total }));
+        match result {
+            Ok(_) => {
+                figcraft_text::rescan_system_fonts();
+                set(&name, Download::Installed);
+            }
+            Err(e) => set(&name, Download::Failed(e.to_string())),
+        }
+    });
+    if spawned.is_err() {
+        jobs().remove(&family.to_lowercase());
+    }
+}
+
 /// `font.download`: start downloading `family`'s files on a thread of its own, or report the
 /// download under way; a family that is there now fits the open document's text to it instead.
 fn download(s: &mut Session, p: &Value) -> Result<Value> {

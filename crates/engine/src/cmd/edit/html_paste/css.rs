@@ -72,29 +72,16 @@ pub(super) fn parse_css_color(v: &str) -> Option<Color> {
     if let Some(inner) = lower.strip_prefix("rgba(").and_then(|x| x.strip_suffix(')')) {
         let parts: Vec<&str> = inner.split(',').collect();
         if parts.len() == 4
-            && let (Ok(r), Ok(g), Ok(b), Ok(a)) = (
-                parts[0].trim().parse::<u8>(),
-                parts[1].trim().parse::<u8>(),
-                parts[2].trim().parse::<u8>(),
-                parts[3].trim().parse::<f32>(),
-            )
+            && let (Ok(r), Ok(g), Ok(b), Ok(a)) =
+                (parts[0].trim().parse::<u8>(), parts[1].trim().parse::<u8>(), parts[2].trim().parse::<u8>(), parts[3].trim().parse::<f32>())
         {
-            return Some(Color::new(
-                r as f32 / 255.0,
-                g as f32 / 255.0,
-                b as f32 / 255.0,
-                a.clamp(0.0, 1.0),
-            ));
+            return Some(Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a.clamp(0.0, 1.0)));
         }
     }
     if let Some(inner) = lower.strip_prefix("rgb(").and_then(|x| x.strip_suffix(')')) {
         let parts: Vec<&str> = inner.split(',').collect();
         if parts.len() == 3
-            && let (Ok(r), Ok(g), Ok(b)) = (
-                parts[0].trim().parse::<u8>(),
-                parts[1].trim().parse::<u8>(),
-                parts[2].trim().parse::<u8>(),
-            )
+            && let (Ok(r), Ok(g), Ok(b)) = (parts[0].trim().parse::<u8>(), parts[1].trim().parse::<u8>(), parts[2].trim().parse::<u8>())
         {
             return Some(Color::from_rgba8(r, g, b, 255));
         }
@@ -143,10 +130,7 @@ pub(super) fn parse_corner_radii(styles: &HashMap<String, String>, w: f64, h: f6
     let max_r = (w.min(h) / 2.0).max(0.0);
     let mut radii = [0.0; 4];
     if let Some(shorthand) = styles.get("border-radius") {
-        let vals: Vec<f64> = shorthand
-            .split_whitespace()
-            .filter_map(|tok| parse_radius_value(tok, max_r))
-            .collect();
+        let vals: Vec<f64> = shorthand.split_whitespace().filter_map(|tok| parse_radius_value(tok, max_r)).collect();
         radii = match vals.as_slice() {
             [a] => [*a; 4],
             [a, b] => [*a, *b, *a, *b],
@@ -155,12 +139,7 @@ pub(super) fn parse_corner_radii(styles: &HashMap<String, String>, w: f64, h: f6
             _ => [0.0; 4],
         };
     }
-    let keys = [
-        "border-top-left-radius",
-        "border-top-right-radius",
-        "border-bottom-right-radius",
-        "border-bottom-left-radius",
-    ];
+    let keys = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
     for (i, k) in keys.iter().enumerate() {
         if let Some(v) = styles.get(*k).and_then(|s| parse_radius_value(s, max_r)) {
             radii[i] = v;
@@ -190,7 +169,9 @@ pub(super) fn apply_borders(node: &mut Node, styles: &HashMap<String, String>) {
         if let Some(val) = styles.get(*k) {
             let (bw, bc) = parse_border(val);
             let w = bw.unwrap_or(0.0);
-            if w > 0.0 && let Some(c) = bc {
+            if w > 0.0
+                && let Some(c) = bc
+            {
                 weights[i] = w;
                 if chosen_color.is_none() {
                     chosen_color = Some(c);
@@ -302,24 +283,15 @@ pub(super) fn parse_linear_gradient(bg: &str, w: f64, h: f64) -> Option<Gradient
         let Some(color) = parse_css_color(color_part) else {
             continue;
         };
-        let pos = pos_part
-            .strip_suffix('%')
-            .and_then(|p| p.trim().parse::<f64>().ok())
-            .map(|p| (p / 100.0).clamp(0.0, 1.0));
+        let pos = pos_part.strip_suffix('%').and_then(|p| p.trim().parse::<f64>().ok()).map(|p| (p / 100.0).clamp(0.0, 1.0));
         stops.push((color, pos));
     }
     if stops.len() < 2 {
         return None;
     }
     let last_idx = (stops.len() - 1) as f64;
-    let color_stops: Vec<ColorStop> = stops
-        .into_iter()
-        .enumerate()
-        .map(|(i, (color, pos))| ColorStop {
-            position: pos.unwrap_or(i as f64 / last_idx) as f32,
-            color,
-        })
-        .collect();
+    let color_stops: Vec<ColorStop> =
+        stops.into_iter().enumerate().map(|(i, (color, pos))| ColorStop { position: pos.unwrap_or(i as f64 / last_idx) as f32, color }).collect();
 
     // CSS angle: 0deg = up (0, -1), 90deg = right (1, 0), 180deg = down (0, 1)
     let rad = angle_deg.to_radians();
@@ -327,13 +299,7 @@ pub(super) fn parse_linear_gradient(bg: &str, w: f64, h: f64) -> Option<Gradient
     let dy = -rad.cos();
     let from = (0.5 - dx * 0.5, 0.5 - dy * 0.5);
     let to = (0.5 + dx * 0.5, 0.5 + dy * 0.5);
-    let mut grad = Gradient {
-        kind: GradientKind::Linear,
-        stops: color_stops,
-        from,
-        to,
-        width: (0.0, 0.0),
-    };
+    let mut grad = Gradient { kind: GradientKind::Linear, stops: color_stops, from, to, width: (0.0, 0.0) };
     grad.square_linear_width(w, h);
     Some(grad)
 }
@@ -381,13 +347,8 @@ pub(super) fn apply_box_shadows(node: &mut Node, styles: &HashMap<String, String
                 spread: lengths.get(3).copied().unwrap_or(0.0),
                 ..Shadow::default()
             };
-            let kind = if inset {
-                EffectKind::InnerShadow(shadow)
-            } else {
-                EffectKind::DropShadow(shadow)
-            };
+            let kind = if inset { EffectKind::InnerShadow(shadow) } else { EffectKind::DropShadow(shadow) };
             node.effects.push(Effect { kind, visible: true });
         }
     }
 }
-

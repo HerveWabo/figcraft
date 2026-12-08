@@ -18,16 +18,75 @@ pub(super) fn load_embedded_fonts(nodes: &[DomNode]) {
     }
 }
 
-fn measure_text_node_size(node: &Node) -> Option<(f64, f64)> {
-    use figcraft_layout::Measure as _;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FontCategory {
+    Sans,
+    Serif,
+    Mono,
+}
 
-    let mut probe = figcraft_doc::Document::new("text-probe");
-    let &page_id = probe.pages.first()?;
-    let mut test_node = node.clone();
-    test_node.id = probe.alloc_id();
-    test_node.transform = figcraft_geom::Affine::IDENTITY;
-    let tid = probe.insert(test_node, page_id, None).ok()?;
-    crate::measure::TextMeasure.text_size(&probe, tid)
+fn measure_text_node_size(node: &Node) -> Option<(f64, f64)> {
+    let NodeKind::Text(td) = &node.kind else {
+        return None;
+    };
+    let max_w = if td.auto_resize == figcraft_doc::TextAutoResize::WidthAndHeight { None } else { Some(node.size().0.max(1.0)) };
+    let layout = figcraft_text::layout(td, max_w, None);
+    Some((layout.width.ceil().max(1.0), layout.height.max(1.0)))
+}
+
+fn looks_mono_font_name(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    ["mono", "code", "courier", "consolas", "menlo", "monaco", "inconsolata", "jetbrains", "fira code", "hack"].iter().any(|kw| l.contains(kw))
+}
+
+fn looks_serif_font_name(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    if l.contains("sans") {
+        return false;
+    }
+    [
+        "serif",
+        "garamond",
+        "baskerville",
+        "playfair",
+        "merriweather",
+        "lora",
+        "bodoni",
+        "didot",
+        "caslon",
+        "newsreader",
+        "fraunces",
+        "crimson",
+        "cormorant",
+        "georgia",
+        "times",
+        "palatino",
+        "cambria",
+        "charter",
+        "hoefler",
+        "cochin",
+        "spectral",
+        "bitter",
+        "vollkorn",
+        "alegreya",
+        "domine",
+        "cardo",
+        "editorial",
+        "canela",
+        "reckless",
+        "tiempos",
+        "gt super",
+        "recife",
+        "ivypresto",
+        "abril",
+        "cinzel",
+        "prata",
+        "slab",
+        "arvo",
+        "rokkitt",
+    ]
+    .iter()
+    .any(|kw| l.contains(kw))
 }
 
 pub(super) fn looks_condensed_font_name(name: &str) -> bool {
@@ -53,16 +112,21 @@ pub(super) fn looks_condensed_font_name(name: &str) -> bool {
     .any(|kw| l.contains(kw))
 }
 
-/// When a missing remote web font is narrower/more compact than standard sans (detected either by
-/// its name or mathematically because the normal-width fallback wraps past `browser_h`), probe
-/// installed condensed/compact faces at the original `font_size` and pick the closest metric match.
+/// When a missing remote web font is narrower/more compact than the initial fallback (detected
+/// either by its name or mathematically because the fallback wraps past `browser_h`), probe
+/// installed faces in the same `FontCategory` at the original `font_size` and pick the closest
+/// metric match.
 pub(super) fn try_condensed_metric_match(
     node: &mut Node,
     browser_h: f64,
     target_weight: u16,
     italic: bool,
     name_hint_condensed: bool,
+    category: FontCategory,
 ) {
+    if category == FontCategory::Mono {
+        return;
+    }
     let Some((_, base_h)) = measure_text_node_size(node) else {
         return;
     };
@@ -73,40 +137,41 @@ pub(super) fn try_condensed_metric_match(
 
     let is_display_caps = match &node.kind {
         NodeKind::Text(td) => {
-            td.style.font_size >= 32.0
-                && !td.characters.is_empty()
-                && td.characters.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase)
+            td.style.font_size >= 32.0 && !td.characters.is_empty() && td.characters.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase)
         }
         _ => return,
     };
-    let effective_weight = if is_display_caps && target_weight <= 500 {
-        700
-    } else {
-        target_weight
+    let effective_weight = if category == FontCategory::Sans && is_display_caps && target_weight <= 500 { 700 } else { target_weight };
+
+    let candidate_families: &[&str] = match category {
+        FontCategory::Serif => {
+            &["Bodoni 72", "Didot", "Times New Roman", "Baskerville", "Hoefler Text", "Cochin", "Big Caslon", "Palatino", "Georgia", "Times"]
+        }
+        FontCategory::Sans => &[
+            "Impact",
+            "DIN Condensed",
+            "Helvetica Neue",
+            "Avenir Next Condensed",
+            "Futura",
+            "Arial Narrow",
+            "PT Sans Narrow",
+            "Roboto Condensed",
+            "Barlow Condensed",
+        ],
+        FontCategory::Mono => return,
     };
 
-    let condensed_families = [
-        "Impact",
-        "DIN Condensed",
-        "Helvetica Neue",
-        "Avenir Next Condensed",
-        "Futura",
-        "Arial Narrow",
-        "PT Sans Narrow",
-        "Roboto Condensed",
-        "Barlow Condensed",
-    ];
-
+    let browser_w = node.size().0;
     let mut best: Option<(String, String, f64)> = None;
-    for fam in condensed_families {
+    for fam in candidate_families {
         if !figcraft_text::has_family(fam) {
             continue;
         }
         let styles = figcraft_text::family_style_weights(fam);
-        let is_multi_width = matches!(fam, "Helvetica Neue" | "Futura");
+        let is_multi_width = category == FontCategory::Sans && matches!(*fam, "Helvetica Neue" | "Futura");
         for (st_name, st_weight) in styles {
             let st_lower = st_name.to_ascii_lowercase();
-            let is_ital = st_lower.contains("italic") || st_lower.contains("oblique");
+            let is_ital = st_lower.contains("italic") || st_lower.contains("oblique") || st_lower.contains("slanted");
             if is_ital != italic {
                 continue;
             }
@@ -115,24 +180,21 @@ pub(super) fn try_condensed_metric_match(
             }
             let mut probe_node = node.clone();
             if let NodeKind::Text(ref mut td) = probe_node.kind {
-                td.style.font_family = fam.to_string();
+                td.style.font_family = (*fam).to_string();
                 td.style.font_style = st_name.clone();
             }
-            let Some((_, mh)) = measure_text_node_size(&probe_node) else {
+            let Some((mw, mh)) = measure_text_node_size(&probe_node) else {
                 continue;
             };
-            let overflow_penalty = if mh > browser_h * 1.15 {
-                (mh - browser_h) * 4.0 + 1_000.0
-            } else {
-                0.0
-            };
+            let overflow_penalty = if mh > browser_h * 1.15 { (mh - browser_h) * 4.0 + 1_000.0 } else { 0.0 };
             let height_err = (mh - browser_h).abs();
+            let width_err = (mw - browser_w).abs() * 0.25;
             // Impact reports weight 400 in OS/2 despite being heavy display; treat it as heavy for display caps.
-            let visual_weight = if fam == "Impact" { 800 } else { st_weight };
+            let visual_weight = if *fam == "Impact" { 800 } else { st_weight };
             let weight_err = f64::from(visual_weight.abs_diff(effective_weight)) * 0.15;
-            let score = overflow_penalty + height_err + weight_err;
+            let score = overflow_penalty + height_err + width_err + weight_err;
             if best.as_ref().is_none_or(|(_, _, s)| score < *s) {
-                best = Some((fam.to_string(), st_name, score));
+                best = Some(((*fam).to_string(), st_name, score));
             }
         }
     }
@@ -150,7 +212,7 @@ pub(super) fn try_condensed_metric_match(
 /// proportionally shrink `font_size` until it fits within the browser-computed height.
 pub(super) fn fit_fallback_text_to_browser_box(node: &mut Node, browser_h: f64) {
     let max_allowed_h = (browser_h * 1.25).max(browser_h + 12.0);
-    for _ in 0..8 {
+    for _ in 0..14 {
         let Some((_mw, mh)) = measure_text_node_size(node) else {
             return;
         };
@@ -158,7 +220,7 @@ pub(super) fn fit_fallback_text_to_browser_box(node: &mut Node, browser_h: f64) 
             return;
         }
         if let NodeKind::Text(ref mut td) = node.kind {
-            let next_size = (td.style.font_size * 0.88).max(8.0);
+            let next_size = (td.style.font_size * 0.94).max(8.0);
             if (td.style.font_size - next_size).abs() < 0.25 {
                 return;
             }
@@ -166,6 +228,26 @@ pub(super) fn fit_fallback_text_to_browser_box(node: &mut Node, browser_h: f64) 
         } else {
             return;
         }
+    }
+}
+
+fn style_name_for(target_weight: u16, italic: bool) -> String {
+    let weight_name = match target_weight {
+        ..200 => "Thin",
+        200..300 => "ExtraLight",
+        300..400 => "Light",
+        400..500 => "",
+        500..600 => "Medium",
+        600..700 => "SemiBold",
+        700..800 => "Bold",
+        800..900 => "ExtraBold",
+        900.. => "Black",
+    };
+    match (weight_name, italic) {
+        ("", true) => "Italic".to_string(),
+        ("", false) => "Regular".to_string(),
+        (w, true) => format!("{w} Italic"),
+        (w, false) => w.to_string(),
     }
 }
 
@@ -187,12 +269,12 @@ fn best_style_for_family(family: &str, target_weight: u16, italic: bool) -> Opti
 /// Resolves a CSS `font-family` list + numeric `font-weight` + `italic` flag against the actual
 /// installed/embedded font database (`figcraft_text::has_family` + `family_style_weights`),
 /// avoiding `find_face`'s silent Regular stand-in for missing remote web fonts.
-/// Returns `(family, style, missing_primary_family)`.
+/// Returns `(family, style, missing_primary_family, category)`.
 pub(super) fn resolve_font_family_and_style(
     css_family: Option<&str>,
     target_weight: u16,
     italic: bool,
-) -> (String, String, Option<String>) {
+) -> (String, String, Option<String>, FontCategory) {
     figcraft_text::scan_system_fonts();
 
     let mut primary_requested: Option<String> = None;
@@ -227,6 +309,28 @@ pub(super) fn resolve_font_family_and_style(
         }
     }
 
+    // Many web builders emit a generic `sans-serif` fallback even for serif/mono display fonts
+    // (e.g. `"Instrument Serif", sans-serif`). Prefer the primary font name's classification.
+    let category = if let Some(ref primary) = primary_requested {
+        if looks_mono_font_name(primary) {
+            FontCategory::Mono
+        } else if looks_serif_font_name(primary) {
+            FontCategory::Serif
+        } else if is_mono {
+            FontCategory::Mono
+        } else if is_serif {
+            FontCategory::Serif
+        } else {
+            FontCategory::Sans
+        }
+    } else if is_mono {
+        FontCategory::Mono
+    } else if is_serif {
+        FontCategory::Serif
+    } else {
+        FontCategory::Sans
+    };
+
     // 1. Exact primary match installed/loaded (including embedded @font-face fonts),
     //    provided it actually supplies the requested italic/upright slant.
     if let Some(ref primary) = primary_requested
@@ -234,18 +338,25 @@ pub(super) fn resolve_font_family_and_style(
         && let Some((style, score)) = best_style_for_family(primary, target_weight, italic)
         && score < 10_000
     {
-        return (primary.clone(), style, None);
+        return (primary.clone(), style, None, category);
     }
 
-    // 2. Primary is missing: pick the fallback family that best preserves weight & italic style
+    // 1.5. Primary is in FigCraft's font store (Google Fonts / Noto): keep the exact family name
+    //      so it can be auto-downloaded (when downloads are allowed) or installed via Missing fonts
+    //      with one click instead of being permanently replaced by a fallback.
+    if let Some(ref primary) = primary_requested
+        && crate::fonts::source(primary).is_some()
+    {
+        return (primary.clone(), style_name_for(target_weight, italic), None, category);
+    }
+
+    // 2. Primary is missing: pick the fallback family that best preserves category, weight & italic
     // (e.g. `Inter, Arial, sans-serif` weight 500 prefers SF Pro / Helvetica Neue Medium over Arial Regular).
     let mut candidates: Vec<String> = Vec::new();
-    let system_fallbacks: &[&str] = if is_mono {
-        &["SF Mono", "Menlo", "JetBrains Mono", "Monaco", "Courier New"]
-    } else if is_serif {
-        &["Georgia", "Times New Roman", "Baskerville", "Palatino"]
-    } else {
-        &["Inter", "SF Pro Display", "SF Pro Text", "Helvetica Neue", "Arial"]
+    let system_fallbacks: &[&str] = match category {
+        FontCategory::Mono => &["SF Mono", "Menlo", "JetBrains Mono", "Monaco", "Courier New"],
+        FontCategory::Serif => &["Times New Roman", "Georgia", "Baskerville", "Bodoni 72", "Palatino"],
+        FontCategory::Sans => &["Inter", "SF Pro Display", "SF Pro Text", "Helvetica Neue", "Arial"],
     };
     for f in system_fallbacks {
         candidates.push((*f).to_string());
@@ -270,7 +381,7 @@ pub(super) fn resolve_font_family_and_style(
     }
 
     if let Some((fam, style, _)) = best {
-        return (fam, style, primary_requested);
+        return (fam, style, primary_requested, category);
     }
 
     let fallback_style = match (target_weight, italic) {
@@ -283,6 +394,5 @@ pub(super) fn resolve_font_family_and_style(
         (_, true) => "Italic",
         (_, false) => "Regular",
     };
-    ("Inter".to_string(), fallback_style.to_string(), primary_requested)
+    ("Inter".to_string(), fallback_style.to_string(), primary_requested, category)
 }
-

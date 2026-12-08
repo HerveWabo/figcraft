@@ -12,10 +12,7 @@ pub(super) fn refine_and_attach_auto_layout(
     children_have_exact_pos: bool,
     out: &[Node],
 ) {
-    let is_flex_or_grid = matches!(
-        styles.get("display").map(String::as_str),
-        Some("flex" | "inline-flex" | "grid" | "inline-grid")
-    );
+    let is_flex_or_grid = matches!(styles.get("display").map(String::as_str), Some("flex" | "inline-flex" | "grid" | "inline-grid"));
     if !is_flex_or_grid && children_have_exact_pos {
         return;
     }
@@ -34,14 +31,7 @@ pub(super) fn refine_and_attach_auto_layout(
     }
 }
 
-fn infer_gap_and_alignment(
-    al: &mut AutoLayout,
-    frame: &Node,
-    styles: &HashMap<String, String>,
-    w: f64,
-    h: f64,
-    out: &[Node],
-) {
+fn infer_gap_and_alignment(al: &mut AutoLayout, frame: &Node, styles: &HashMap<String, String>, w: f64, h: f64, out: &[Node]) {
     if al.gap == 0.0 && !styles.contains_key("gap") && frame.children.len() >= 2 {
         let c0 = &out[frame.children[0].0 as usize];
         let c1 = &out[frame.children[1].0 as usize];
@@ -64,10 +54,12 @@ fn infer_gap_and_alignment(
     }
     if !styles.contains_key("align-items") || styles.get("align-items").is_some_and(|a| a == "baseline") {
         let all_centered = match al.mode {
-            LayoutMode::Vertical => frame.children.iter().filter(|&&cid| out[cid.0 as usize].size().0 < w - 8.0).all(|&cid| {
-                let c = &out[cid.0 as usize];
-                ((w - c.size().0) / 2.0 - c.transform.translation().x).abs() <= 8.0
-            }) && frame.children.iter().any(|&cid| out[cid.0 as usize].size().0 < w - 8.0),
+            LayoutMode::Vertical => {
+                frame.children.iter().filter(|&&cid| out[cid.0 as usize].size().0 < w - 8.0).all(|&cid| {
+                    let c = &out[cid.0 as usize];
+                    ((w - c.size().0) / 2.0 - c.transform.translation().x).abs() <= 8.0
+                }) && frame.children.iter().any(|&cid| out[cid.0 as usize].size().0 < w - 8.0)
+            }
             LayoutMode::Horizontal | LayoutMode::Grid => {
                 frame.children.iter().filter(|&&cid| out[cid.0 as usize].size().1 < h - 8.0).all(|&cid| {
                     let c = &out[cid.0 as usize];
@@ -81,7 +73,6 @@ fn infer_gap_and_alignment(
     }
 }
 
-
 fn build_auto_layout(styles: &HashMap<String, String>, has_children: bool) -> Option<AutoLayout> {
     let display = styles.get("display").map(String::as_str);
     let is_flex = display == Some("flex") || display == Some("inline-flex");
@@ -90,24 +81,13 @@ fn build_auto_layout(styles: &HashMap<String, String>, has_children: bool) -> Op
         return None;
     }
 
-    let mut al = AutoLayout {
-        gap: 0.0,
-        cross_gap: 0.0,
-        padding: [0.0; 4],
-        ..AutoLayout::default()
-    };
+    let mut al = AutoLayout { gap: 0.0, cross_gap: 0.0, padding: [0.0; 4], ..AutoLayout::default() };
     if is_grid {
         al.mode = LayoutMode::Grid;
         if let Some(cols) = styles.get("grid-template-columns") {
             let tracks: Vec<GridTrack> = cols
                 .split_whitespace()
-                .map(|tok| {
-                    if let Some(px) = parse_px(tok) {
-                        GridTrack { sizing: Sizing::Fixed, value: px }
-                    } else {
-                        GridTrack::default()
-                    }
-                })
+                .map(|tok| if let Some(px) = parse_px(tok) { GridTrack { sizing: Sizing::Fixed, value: px } } else { GridTrack::default() })
                 .collect();
             if !tracks.is_empty() {
                 al.grid_columns = tracks.len() as u32;
@@ -180,12 +160,7 @@ fn build_auto_layout(styles: &HashMap<String, String>, has_children: bool) -> Op
 /// Dry-runs FigCraft's layout engine on `frame` + its direct children with `al` attached and
 /// returns `true` only when every direct child lands within `tolerance_px` of its browser-computed
 /// `(x, y, w, h)` and the parent frame itself does not change size.
-fn auto_layout_matches_browser_rects(
-    frame: &Node,
-    al: &AutoLayout,
-    all_nodes: &[Node],
-    tolerance_px: f64,
-) -> bool {
+fn auto_layout_matches_browser_rects(frame: &Node, al: &AutoLayout, all_nodes: &[Node], tolerance_px: f64) -> bool {
     if frame.children.is_empty() {
         return true;
     }
@@ -234,11 +209,7 @@ fn auto_layout_matches_browser_rects(
         };
         let tr = n.transform.translation();
         let (nw, nh) = n.size();
-        if (tr.x - ex).abs() > tolerance_px
-            || (tr.y - ey).abs() > tolerance_px
-            || (nw - ew).abs() > tolerance_px
-            || (nh - eh).abs() > tolerance_px
-        {
+        if (tr.x - ex).abs() > tolerance_px || (tr.y - ey).abs() > tolerance_px || (nw - ew).abs() > tolerance_px || (nh - eh).abs() > tolerance_px {
             return false;
         }
     }

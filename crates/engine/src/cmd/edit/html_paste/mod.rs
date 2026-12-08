@@ -12,10 +12,10 @@ mod layout;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use figcraft_doc::{ImageData, Node, NodeId};
+use figcraft_doc::{ImageData, Node, NodeId, NodeKind};
 use serde_json::{Value, json};
 
 use crate::Session;
@@ -68,18 +68,8 @@ pub fn looks_like_html(text: &str) -> bool {
 
 /// Command `edit.pasteHtml`: parses HTML/CSS and inserts native FigCraft layers.
 pub fn paste_html(session: &mut Session, params: &Value) -> Result<Value, String> {
-    let html = params
-        .get("html")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "missing `html` parameter".to_string())?;
-    let page = session
-        .ds()
-        .map_err(|e| e.to_string())?
-        .doc
-        .pages
-        .first()
-        .copied()
-        .ok_or_else(|| "no active page".to_string())?;
+    let html = params.get("html").and_then(Value::as_str).ok_or_else(|| "missing `html` parameter".to_string())?;
+    let page = session.ds().map_err(|e| e.to_string())?.doc.pages.first().copied().ok_or_else(|| "no active page".to_string())?;
     let x = params.get("x").and_then(Value::as_f64).unwrap_or(0.0);
     let y = params.get("y").and_then(Value::as_f64).unwrap_or(0.0);
     let center = params.get("center").and_then(Value::as_bool).unwrap_or(false);
@@ -113,13 +103,7 @@ pub fn paste_html(session: &mut Session, params: &Value) -> Result<Value, String
     let mut stack_y = y;
 
     // Insert top-down using doc.insert(node, parent, None)
-    fn insert_tree(
-        doc: &mut figcraft_doc::Document,
-        nodes: &[Node],
-        idx: usize,
-        parent: NodeId,
-        pos: Option<(f64, f64)>,
-    ) -> Result<NodeId, String> {
+    fn insert_tree(doc: &mut figcraft_doc::Document, nodes: &[Node], idx: usize, parent: NodeId, pos: Option<(f64, f64)>) -> Result<NodeId, String> {
         let mut node = nodes[idx].clone();
         let child_indices: Vec<usize> = node.children.iter().map(|c| c.0 as usize).collect();
         node.children.clear();
@@ -138,11 +122,7 @@ pub fn paste_html(session: &mut Session, params: &Value) -> Result<Value, String
         let w = nodes[idx].size().0.max(1.0);
         let h = nodes[idx].size().1.max(1.0);
         let px = if center { (x - w / 2.0).round() } else { x };
-        let py = if center && root_indices.len() == 1 {
-            (stack_y - h / 2.0).round()
-        } else {
-            stack_y
-        };
+        let py = if center && root_indices.len() == 1 { (stack_y - h / 2.0).round() } else { stack_y };
         let real_id = insert_tree(doc, &nodes, idx, page, Some((px, py)))?;
         stack_y += h + 24.0;
         created_ids.push(real_id);
@@ -150,7 +130,29 @@ pub fn paste_html(session: &mut Session, params: &Value) -> Result<Value, String
 
     session.set_selection(created_ids.clone());
 
-    Ok(json!({
+    let mut seen_fonts: BTreeSet<String> = BTreeSet::new();
+    let mut missing_fonts: Vec<String> = Vec::new();
+    for node in &nodes {
+        if let NodeKind::Text(td) = &node.kind {
+            let fam = td.style.font_family.trim();
+            if !fam.is_empty() && !figcraft_text::has_family(fam) && crate::fonts::source(fam).is_some() && seen_fonts.insert(fam.to_lowercase()) {
+                missing_fonts.push(fam.to_string());
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::fonts::downloads_allowed() {
+        for fam in &missing_fonts {
+            crate::fonts::download::queue_download(fam);
+        }
+    }
+
+    let mut out = json!({
         "ids": created_ids,
-    }))
+    });
+    if !missing_fonts.is_empty() {
+        out["missingFonts"] = json!(missing_fonts);
+    }
+    Ok(out)
 }

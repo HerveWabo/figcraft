@@ -2,12 +2,7 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
 pub(super) enum DomNode {
-    Element {
-        tag: String,
-        attrs: HashMap<String, String>,
-        children: Vec<DomNode>,
-        raw_outer: Option<String>,
-    },
+    Element { tag: String, attrs: HashMap<String, String>, children: Vec<DomNode>, raw_outer: Option<String> },
     Text(String),
 }
 
@@ -90,26 +85,17 @@ fn parse_nodes(input: &str, pos: &mut usize, stop_tag: Option<&str>) -> Vec<DomN
                         skip_until_close(input, pos, "svg");
                     }
                     let raw = input[start_tag_pos..*pos].to_string();
-                    out.push(DomNode::Element {
-                        tag,
-                        attrs,
-                        children: Vec::new(),
-                        raw_outer: Some(raw),
-                    });
+                    out.push(DomNode::Element { tag, attrs, children: Vec::new(), raw_outer: Some(raw) });
                     continue;
                 }
 
-                let children = if self_closing || (is_void_tag(&tag) && !(tag == "input" && input[*pos..].to_ascii_lowercase().contains("</input>"))) {
+                let children = if self_closing || (is_void_tag(&tag) && !(tag == "input" && input[*pos..].to_ascii_lowercase().contains("</input>")))
+                {
                     Vec::new()
                 } else {
                     parse_nodes(input, pos, Some(tag.as_str()))
                 };
-                out.push(DomNode::Element {
-                    tag,
-                    attrs,
-                    children,
-                    raw_outer: None,
-                });
+                out.push(DomNode::Element { tag, attrs, children, raw_outer: None });
             } else {
                 *pos = bytes.len();
             }
@@ -161,10 +147,7 @@ fn skip_until_close(input: &str, pos: &mut usize, tag: &str) {
 }
 
 fn is_void_tag(tag: &str) -> bool {
-    matches!(
-        tag,
-        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "param" | "source" | "track" | "wbr"
-    )
+    matches!(tag, "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "param" | "source" | "track" | "wbr")
 }
 
 fn parse_tag_and_attrs(raw: &str) -> (String, HashMap<String, String>) {
@@ -219,12 +202,7 @@ fn parse_tag_and_attrs(raw: &str) -> (String, HashMap<String, String>) {
 }
 
 fn decode_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
+    s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ")
 }
 
 pub(super) fn collect_style_rules(nodes: &[DomNode]) -> HashMap<String, HashMap<String, String>> {
@@ -304,4 +282,3 @@ pub(super) fn resolve_styles(
     }
     merged
 }
-

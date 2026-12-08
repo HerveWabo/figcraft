@@ -53,9 +53,15 @@ impl Shown {
 /// placed image or SVG, a file that was open already, or Clear recent): look for missing fonts in
 /// it once that can be told ([`show`]). Not in the browser, which has only its built-in fonts.
 pub fn check_later(app: &mut FigApp, command: &str, result: Option<&Value>) {
-    if !cfg!(target_arch = "wasm32")
-        && matches!(command, "file.open" | "file.openRecent" | "file.reopenClosed" | "file.import")
-        && result.is_some_and(|r| r.get("summary").is_some())
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let is_file_import = matches!(command, "file.open" | "file.openRecent" | "file.reopenClosed" | "file.import")
+        && result.is_some_and(|r| r.get("summary").is_some());
+    let is_html_paste_missing_fonts = command == "edit.pasteHtml"
+        && !downloads_allowed()
+        && result.is_some_and(|r| r.get("missingFonts").and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
+    if (is_file_import || is_html_paste_missing_fonts)
         && let Ok(ds) = app.session.ds()
     {
         app.ui.font_checks.push(ds.uid);
@@ -311,11 +317,16 @@ fn start(app: &mut FigApp, family: &str) {
 /// leaves the list; one under way repaints the window as it progresses.
 fn finish_downloads(app: &mut FigApp, ctx: &egui::Context) {
     let jobs = downloads();
+    let mut installed_any = false;
     for (family, _) in jobs.iter().filter(|(_, d)| *d == Download::Installed) {
+        installed_any = true;
         start(app, family);
         if let Some(uid) = app.ui.missing_fonts.as_ref().filter(|m| !m.indexing).map(|m| m.uid) {
             list(app, uid);
         }
+    }
+    if installed_any {
+        ctx.request_repaint();
     }
     if jobs.iter().any(|(_, d)| matches!(d, Download::Running { .. })) {
         ctx.request_repaint_after(std::time::Duration::from_millis(250));

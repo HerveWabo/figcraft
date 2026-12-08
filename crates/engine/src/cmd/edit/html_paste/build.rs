@@ -5,14 +5,10 @@ use figcraft_color::{Color, ImageScaleMode, Paint};
 use figcraft_doc::{LetterSpacing, LineHeight, Node, NodeId, NodeKind, TextAlignH, TextAutoResize, TextData};
 
 use super::css::{
-    apply_borders, apply_box_shadows, apply_text_transform, parse_border, parse_corner_radii,
-    parse_css_color, parse_linear_gradient, parse_px,
+    apply_borders, apply_box_shadows, apply_text_transform, parse_border, parse_corner_radii, parse_css_color, parse_linear_gradient, parse_px,
 };
 use super::dom::{DomNode, resolve_styles};
-use super::fonts::{
-    fit_fallback_text_to_browser_box, looks_condensed_font_name, resolve_font_family_and_style,
-    try_condensed_metric_match,
-};
+use super::fonts::{fit_fallback_text_to_browser_box, looks_condensed_font_name, resolve_font_family_and_style, try_condensed_metric_match};
 use super::layout::refine_and_attach_auto_layout;
 
 pub(super) fn build_node(
@@ -30,12 +26,7 @@ pub(super) fn build_node(
             out.push(node);
             Some(idx)
         }
-        DomNode::Element {
-            tag,
-            attrs,
-            children,
-            raw_outer,
-        } => {
+        DomNode::Element { tag, attrs, children, raw_outer } => {
             if matches!(tag.as_str(), "head" | "style" | "title") || attrs.contains_key("data-fc-font-src") {
                 return None;
             }
@@ -91,15 +82,8 @@ pub(super) fn build_node(
 
             // <input> / <textarea> -> Frame with icon children + placeholder/value text child
             if matches!(tag.as_str(), "input" | "textarea") {
-                let input_ctx = InputBuildCtx {
-                    tag,
-                    attrs,
-                    children,
-                    rules,
-                    styles: &styles,
-                    next_inherited: &next_inherited,
-                    geom: (fc_x, fc_y, fc_w, fc_h),
-                };
+                let input_ctx =
+                    InputBuildCtx { tag, attrs, children, rules, styles: &styles, next_inherited: &next_inherited, geom: (fc_x, fc_y, fc_w, fc_h) };
                 return Some(build_input_node(&input_ctx, out, pending_images));
             }
 
@@ -137,13 +121,7 @@ pub(super) fn build_node(
             let idx = out.len();
             let w = fc_w.or_else(|| styles.get("width").and_then(|v| parse_px(v))).unwrap_or(320.0);
             let h = fc_h.or_else(|| styles.get("height").and_then(|v| parse_px(v))).unwrap_or(120.0);
-            let mut frame = Node::new(
-                NodeId(idx as u64),
-                NodeKind::Frame,
-                tag_display_name(tag, attrs),
-                w,
-                h,
-            );
+            let mut frame = Node::new(NodeId(idx as u64), NodeKind::Frame, tag_display_name(tag, attrs), w, h);
             frame.fills.clear();
             if let (Some(x), Some(y)) = (fc_x, fc_y) {
                 frame.transform = figcraft_geom::Affine::translate((x, y));
@@ -160,23 +138,15 @@ pub(super) fn build_node(
 }
 
 fn has_visible_box_style(styles: &HashMap<String, String>) -> bool {
-    let has_visible_bg = styles
-        .get("background-color")
-        .or_else(|| styles.get("background"))
-        .and_then(|v| parse_css_color(v))
-        .is_some_and(|c| c.a > 0.0)
-        || styles
-            .get("background-image")
-            .or_else(|| styles.get("background"))
-            .is_some_and(|v| v.contains("gradient("));
-    let has_visible_border = ["border", "border-top", "border-right", "border-bottom", "border-left"]
-        .iter()
-        .any(|k| {
-            styles.get(*k).is_some_and(|b| {
-                let (bw, bc) = parse_border(b);
-                bc.is_some() && bw.unwrap_or(0.0) > 0.0
-            })
-        });
+    let has_visible_bg =
+        styles.get("background-color").or_else(|| styles.get("background")).and_then(|v| parse_css_color(v)).is_some_and(|c| c.a > 0.0)
+            || styles.get("background-image").or_else(|| styles.get("background")).is_some_and(|v| v.contains("gradient("));
+    let has_visible_border = ["border", "border-top", "border-right", "border-bottom", "border-left"].iter().any(|k| {
+        styles.get(*k).is_some_and(|b| {
+            let (bw, bc) = parse_border(b);
+            bc.is_some() && bw.unwrap_or(0.0) > 0.0
+        })
+    });
     has_visible_bg || has_visible_border
 }
 
@@ -210,17 +180,8 @@ fn sanitize_svg_for_usvg(svg: &str) -> String {
     normalize_svg_translate(&step1, "translate")
 }
 
-fn build_svg_node(
-    svg_src: &str,
-    fc_x: Option<f64>,
-    fc_y: Option<f64>,
-    out: &mut Vec<Node>,
-) -> Option<usize> {
-    fn copy_svg_tree(
-        svg_doc: &figcraft_doc::Document,
-        id: NodeId,
-        out: &mut Vec<Node>,
-    ) -> Option<usize> {
+fn build_svg_node(svg_src: &str, fc_x: Option<f64>, fc_y: Option<f64>, out: &mut Vec<Node>) -> Option<usize> {
+    fn copy_svg_tree(svg_doc: &figcraft_doc::Document, id: NodeId, out: &mut Vec<Node>) -> Option<usize> {
         let src = svg_doc.node(id)?;
         let mut child_ids = Vec::new();
         for &cid in &src.children {
@@ -262,14 +223,9 @@ fn build_img_node(
         return None;
     }
     let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
-    let w = fc_w
-        .or_else(|| styles.get("width").and_then(|v| parse_px(v)))
-        .or_else(|| attrs.get("width").and_then(|v| parse_px(v)))
-        .unwrap_or(100.0);
-    let h = fc_h
-        .or_else(|| styles.get("height").and_then(|v| parse_px(v)))
-        .or_else(|| attrs.get("height").and_then(|v| parse_px(v)))
-        .unwrap_or(100.0);
+    let w = fc_w.or_else(|| styles.get("width").and_then(|v| parse_px(v))).or_else(|| attrs.get("width").and_then(|v| parse_px(v))).unwrap_or(100.0);
+    let h =
+        fc_h.or_else(|| styles.get("height").and_then(|v| parse_px(v))).or_else(|| attrs.get("height").and_then(|v| parse_px(v))).unwrap_or(100.0);
     let iw = w.round().max(1.0) as u32;
     let ih = h.round().max(1.0) as u32;
     let key = image_content_key("html-img", &bytes);
@@ -301,20 +257,8 @@ struct InputBuildCtx<'a> {
     geom: (Option<f64>, Option<f64>, Option<f64>, Option<f64>),
 }
 
-fn build_input_node(
-    ctx: &InputBuildCtx<'_>,
-    out: &mut Vec<Node>,
-    pending_images: &mut Vec<(String, Vec<u8>, u32, u32)>,
-) -> usize {
-    let &InputBuildCtx {
-        tag,
-        attrs,
-        children,
-        rules,
-        styles,
-        next_inherited,
-        geom: (fc_x, fc_y, fc_w, fc_h),
-    } = ctx;
+fn build_input_node(ctx: &InputBuildCtx<'_>, out: &mut Vec<Node>, pending_images: &mut Vec<(String, Vec<u8>, u32, u32)>) -> usize {
+    let &InputBuildCtx { tag, attrs, children, rules, styles, next_inherited, geom: (fc_x, fc_y, fc_w, fc_h) } = ctx;
     let mut extra_children = Vec::new();
     for c in children {
         if let Some(ci) = build_node(c, rules, next_inherited, out, pending_images) {
@@ -395,7 +339,6 @@ fn apply_frame_visuals(
     }
 }
 
-
 fn tag_display_name(tag: &str, attrs: &HashMap<String, String>) -> String {
     if let Some(id) = attrs.get("id") {
         return format!("{tag}#{id}");
@@ -434,13 +377,7 @@ fn apply_heading_defaults(tag: &str, styles: &mut HashMap<String, String>) {
     }
 }
 
-fn make_text_node(
-    text: &str,
-    styles: &HashMap<String, String>,
-    name: &str,
-    explicit_w: Option<f64>,
-    explicit_h: Option<f64>,
-) -> Node {
+fn make_text_node(text: &str, styles: &HashMap<String, String>, name: &str, explicit_w: Option<f64>, explicit_h: Option<f64>) -> Node {
     let font_size = styles.get("font-size").and_then(|v| parse_px(v)).unwrap_or(16.0);
     let weight = styles
         .get("font-weight")
@@ -451,10 +388,7 @@ fn make_text_node(
             other => other.parse::<f64>().ok().map(|n| n.round().clamp(100.0, 900.0) as u16),
         })
         .unwrap_or(400);
-    let color = styles
-        .get("color")
-        .and_then(|v| parse_css_color(v))
-        .unwrap_or(Color::BLACK);
+    let color = styles.get("color").and_then(|v| parse_css_color(v)).unwrap_or(Color::BLACK);
     let align = match styles.get("text-align").map(String::as_str) {
         Some("center") => TextAlignH::Center,
         Some("right") | Some("end") => TextAlignH::Right,
@@ -468,7 +402,7 @@ fn make_text_node(
         let l = s.trim().to_ascii_lowercase();
         l.starts_with("italic") || l.starts_with("oblique")
     });
-    let (resolved_family, resolved_style, missing_primary) =
+    let (resolved_family, resolved_style, missing_primary, category) =
         resolve_font_family_and_style(styles.get("font-family").map(String::as_str), weight, italic);
     data.style.font_family = resolved_family;
     data.style.font_style = resolved_style;
@@ -492,15 +426,14 @@ fn make_text_node(
     if let Some(ref primary) = missing_primary {
         let name_hint_condensed = looks_condensed_font_name(primary);
         if let (Some(_), Some(bh)) = (explicit_w, explicit_h) {
-            try_condensed_metric_match(&mut node, bh, weight, italic, name_hint_condensed);
+            try_condensed_metric_match(&mut node, bh, weight, italic, name_hint_condensed, category);
             fit_fallback_text_to_browser_box(&mut node, bh);
         } else if name_hint_condensed {
-            try_condensed_metric_match(&mut node, h, weight, italic, true);
+            try_condensed_metric_match(&mut node, h, weight, italic, true, category);
         }
     }
     node
 }
-
 
 fn image_content_key(prefix: &str, bytes: &[u8]) -> String {
     let mut h1: u64 = 0xcbf2_9ce4_8422_2325;

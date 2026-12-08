@@ -42,16 +42,11 @@ fn universal_css_visuals_gradients_shadows_per_side_borders_and_radii() {
 
 #[test]
 fn missing_webfont_resolves_to_installed_bold_style() {
-    let (family, style, missing_primary) =
-        resolve_font_family_and_style(Some("\"WF Visual Sans Variable\", sans-serif"), 600, false);
+    let (family, style, missing_primary, _) = resolve_font_family_and_style(Some("\"WF Visual Sans Variable\", sans-serif"), 600, false);
     assert!(missing_primary.is_some(), "missing webfont should report missing primary family");
     assert!(figcraft_text::has_family(&family), "resolved family `{family}` must exist");
     let weights = figcraft_text::family_style_weights(&family);
-    let resolved_w = weights
-        .iter()
-        .find(|(s, _)| s == &style)
-        .map(|(_, w)| *w)
-        .expect("resolved style must exist in family");
+    let resolved_w = weights.iter().find(|(s, _)| s == &style).map(|(_, w)| *w).expect("resolved style must exist in family");
     assert!(resolved_w >= 550, "expected semibold/bold weight >= 550, got {resolved_w} ({family} {style})");
 }
 
@@ -85,7 +80,7 @@ fn missing_condensed_webfont_does_not_wrap_and_collide_with_siblings() {
     let html = r#"
     <div data-fc-x="0" data-fc-y="0" data-fc-w="1280" data-fc-h="280" style="width:1280px;height:280px">
       <h1 data-fc-x="0" data-fc-y="0" data-fc-w="1280" data-fc-h="220"
-          style="color:rgb(42, 38, 38);font-size:200px;font-weight:400;font-family:Anton, Arial, sans-serif;text-align:center;line-height:220px;letter-spacing:-4px;text-transform:uppercase;width:1280px;height:220px">Verve Brand</h1>
+          style="color:rgb(42, 38, 38);font-size:200px;font-weight:400;font-family:&quot;Druk Condensed Display&quot;, Arial, sans-serif;text-align:center;line-height:220px;letter-spacing:-4px;text-transform:uppercase;width:1280px;height:220px">Verve Brand</h1>
       <p data-fc-x="240" data-fc-y="230" data-fc-w="800" data-fc-h="50"
          style="color:rgb(42, 38, 38);font-size:18px;text-align:center;width:800px;height:50px">Subheading below</p>
     </div>
@@ -93,11 +88,8 @@ fn missing_condensed_webfont_does_not_wrap_and_collide_with_siblings() {
     let (doc, root_id) = paste_and_layout(html);
     let root = doc.node(root_id).unwrap();
     let h1_id = root.children[0];
-    let (_mw, mh) = figcraft_layout::Measure::text_size(&crate::measure::TextMeasure, &doc, h1_id).unwrap();
-    assert!(
-        mh <= 275.0,
-        "fallback display font must fit within single-line browser box instead of wrapping to {mh}px"
-    );
+    let mh = figcraft_layout::Measure::text_height(&crate::measure::TextMeasure, &doc, h1_id, 1280.0).unwrap();
+    assert!(mh <= 275.0, "fallback display font must fit within single-line browser box instead of wrapping to {mh}px");
 }
 
 #[test]
@@ -161,11 +153,7 @@ fn centered_hero_with_search_input_preserves_alignment() {
         "search input must stay centered at x=390, got {}",
         input.transform.translation().x
     );
-    assert!(
-        (input.transform.translation().y - 202.0).abs() <= 3.0,
-        "search input must stay at y=202, got {}",
-        input.transform.translation().y
-    );
+    assert!((input.transform.translation().y - 202.0).abs() <= 3.0, "search input must stay at y=202, got {}", input.transform.translation().y);
 }
 
 #[test]
@@ -192,9 +180,9 @@ fn compact_display_font_and_medium_fallback_match_metrics() {
     <div data-fc-x="0" data-fc-y="0" data-fc-w="740" data-fc-h="472"
          style="display:flex;flex-direction:column;gap:30px;align-items:center;background-color:rgb(42, 38, 38);width:740px;height:472px">
       <div data-fc-x="0" data-fc-y="0" data-fc-w="284" data-fc-h="20.8"
-           style="color:rgb(255, 255, 255);font-size:16px;font-weight:500;font-family:Inter, Arial, sans-serif;line-height:20.8px;text-transform:uppercase;width:284px;height:20.8px">@ Layout 2026 All Right Reserved</div>
+           style="color:rgb(255, 255, 255);font-size:16px;font-weight:500;font-family:&quot;Sohne Sans&quot;, Arial, sans-serif;line-height:20.8px;text-transform:uppercase;width:284px;height:20.8px">@ Layout 2026 All Right Reserved</div>
       <h2 data-fc-x="0" data-fc-y="114" data-fc-w="740" data-fc-h="280.5"
-          style="color:rgb(255, 255, 255);font-size:85.008px;font-weight:400;font-family:Anton, Arial, sans-serif;text-align:center;line-height:93.5088px;text-transform:uppercase;width:740px;height:280.5px">READY TO ELEVATE YOUR DIGITAL PRESENCE?</h2>
+          style="color:rgb(255, 255, 255);font-size:85.008px;font-weight:400;font-family:&quot;Druk Condensed&quot;, Arial, sans-serif;text-align:center;line-height:93.5088px;text-transform:uppercase;width:740px;height:280.5px">READY TO ELEVATE YOUR DIGITAL PRESENCE?</h2>
     </div>
     "#;
 
@@ -207,11 +195,7 @@ fn compact_display_font_and_medium_fallback_match_metrics() {
         panic!("expected meta text");
     };
     let meta_weights = figcraft_text::family_style_weights(&meta_td.style.font_family);
-    let meta_w = meta_weights
-        .iter()
-        .find(|(s, _)| s == &meta_td.style.font_style)
-        .map(|(_, w)| *w)
-        .expect("meta style must exist");
+    let meta_w = meta_weights.iter().find(|(s, _)| s == &meta_td.style.font_style).map(|(_, w)| *w).expect("meta style must exist");
     assert!(
         meta_w >= 480,
         "Inter 500 fallback should preserve Medium weight instead of Arial 400, got {} {} (weight {})",
@@ -294,12 +278,7 @@ fn italic_bold_and_semantic_tags_preserve_typography() {
         .find(|(s, _)| s == &bi_td.style.font_style)
         .map(|(_, w)| w)
         .expect("bold italic style must exist");
-    assert!(
-        bi_w >= 650,
-        "bold oblique serif must be bold >= 650, got {} {} ({bi_w})",
-        bi_td.style.font_family,
-        bi_td.style.font_style
-    );
+    assert!(bi_w >= 650, "bold oblique serif must be bold >= 650, got {} {} ({bi_w})", bi_td.style.font_family, bi_td.style.font_style);
 
     let upright_em = doc.node(root.children[3]).unwrap();
     let NodeKind::Text(ref upright_td) = upright_em.kind else { panic!("expected upright em text") };
@@ -310,4 +289,95 @@ fn italic_bold_and_semantic_tags_preserve_typography() {
         upright_td.style.font_family,
         upright_td.style.font_style
     );
+}
+
+#[test]
+fn missing_serif_webfont_with_sans_generic_fallback_stays_serif_and_fits_box() {
+    let html = r#"
+    <h2 data-fc-x="0" data-fc-y="0" data-fc-w="885" data-fc-h="120"
+        style="display:block;color:rgb(10, 10, 10);font-size:44px;font-weight:500;font-family:&quot;Custom Grotesk&quot;, sans-serif;line-height:50.16px;letter-spacing:-1.1px;width:885px;height:120px">
+      <span data-fc-x="542.6" data-fc-y="47.2" data-fc-w="233.8" data-fc-h="57"
+            style="display:inline;color:rgb(10, 10, 10);font-size:44px;font-weight:400;font-style:italic;font-family:&quot;Editorial Custom Serif&quot;, sans-serif;line-height:50.16px;letter-spacing:-0.44px;width:233.8px;height:57px">
+        <span data-fc-x="0" data-fc-y="3.5" data-fc-w="73.5" data-fc-h="50.2"
+              style="display:inline-block;color:rgb(10, 10, 10);font-size:44px;font-weight:400;font-style:italic;font-family:&quot;Editorial Custom Serif&quot;, sans-serif;line-height:50.16px;letter-spacing:-0.44px;width:73.5px;height:50.2px">earn</span>
+        <span data-fc-x="80.6" data-fc-y="3.5" data-fc-w="153.3" data-fc-h="50.2"
+              style="display:inline-block;color:rgb(10, 10, 10);font-size:44px;font-weight:400;font-style:italic;font-family:&quot;Editorial Custom Serif&quot;, sans-serif;line-height:50.16px;letter-spacing:-0.44px;width:153.3px;height:50.2px">attention.</span>
+      </span>
+    </h2>
+    "#;
+
+    let (doc, root_id) = paste_and_layout(html);
+    let root = doc.node(root_id).unwrap();
+    let wrapper = doc.node(root.children[0]).unwrap();
+    assert_eq!(wrapper.children.len(), 2);
+
+    let serif_families =
+        ["Times New Roman", "Georgia", "Baskerville", "Bodoni 72", "Didot", "Hoefler Text", "Cochin", "Big Caslon", "Palatino", "Times"];
+    for (&cid, expected_w) in wrapper.children.iter().zip([73.5_f64, 153.3_f64]) {
+        let child = doc.node(cid).unwrap();
+        let NodeKind::Text(ref td) = child.kind else {
+            panic!("expected text child");
+        };
+        assert!(
+            serif_families.iter().any(|f| td.style.font_family.eq_ignore_ascii_case(f)),
+            "proprietary serif must fall back to a serif family even when CSS fallback is sans-serif, got {} {}",
+            td.style.font_family,
+            td.style.font_style
+        );
+        let style_lower = td.style.font_style.to_ascii_lowercase();
+        assert!(
+            style_lower.contains("italic") || style_lower.contains("oblique"),
+            "serif italic must stay italic, got {} {}",
+            td.style.font_family,
+            td.style.font_style
+        );
+        let wrapped_h = figcraft_layout::Measure::text_height(&crate::measure::TextMeasure, &doc, cid, expected_w).unwrap();
+        assert!(
+            wrapped_h <= 63.0,
+            "single-line word `{}` ({} {} {}px) must not wrap onto line 2 at width {expected_w}px, got wrapped height {wrapped_h}px",
+            td.characters,
+            td.style.font_family,
+            td.style.font_style,
+            td.style.font_size
+        );
+    }
+}
+
+#[test]
+fn google_fonts_are_preserved_and_reported_as_missing_for_store_download() {
+    let html = r#"
+    <h2 data-fc-x="0" data-fc-y="0" data-fc-w="885" data-fc-h="120"
+        style="display:block;color:rgb(10, 10, 10);font-size:44px;font-weight:500;font-family:&quot;Schibsted Grotesk&quot;, sans-serif;line-height:50.16px;width:885px;height:120px">
+      <span data-fc-x="0" data-fc-y="0" data-fc-w="100" data-fc-h="50"
+            style="display:inline-block;font-size:44px;font-weight:500;font-family:&quot;Schibsted Grotesk&quot;, sans-serif;width:100px;height:50px">We</span>
+      <span data-fc-x="110" data-fc-y="0" data-fc-w="160" data-fc-h="50"
+            style="display:inline-block;font-size:44px;font-weight:400;font-style:italic;font-family:&quot;Instrument Serif&quot;, sans-serif;width:160px;height:50px">attention.</span>
+    </h2>
+    "#;
+
+    let mut session = Session::new();
+    let res = paste_html(&mut session, &json!({ "html": html })).expect("paste_html failed");
+    let root_id = NodeId(res["ids"][0].as_u64().unwrap());
+    let doc = session.doc().unwrap();
+    let root = doc.node(root_id).unwrap();
+    let w1 = doc.node(root.children[0]).unwrap();
+    let w2 = doc.node(root.children[1]).unwrap();
+    let NodeKind::Text(ref td1) = w1.kind else { panic!("expected text") };
+    let NodeKind::Text(ref td2) = w2.kind else { panic!("expected text") };
+    assert_eq!(td1.style.font_family, "Schibsted Grotesk");
+    assert_eq!(td1.style.font_style, "Medium");
+    assert_eq!(td2.style.font_family, "Instrument Serif");
+    assert_eq!(td2.style.font_style, "Italic");
+
+    let missing: Vec<&str> = res
+        .get("missingFonts")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    if !figcraft_text::has_family("Instrument Serif") {
+        assert!(missing.contains(&"Instrument Serif"), "expected Instrument Serif in missingFonts: {missing:?}");
+    }
+    if !figcraft_text::has_family("Schibsted Grotesk") {
+        assert!(missing.contains(&"Schibsted Grotesk"), "expected Schibsted Grotesk in missingFonts: {missing:?}");
+    }
 }

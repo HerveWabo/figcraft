@@ -332,10 +332,7 @@ pub fn install_fonts(ctx: &Context, system: bool, cjk: u8) {
             list.insert(0, "inter".into());
         }
     }
-    if system
-        && let Some(face) = figcraft_text::find_face("SF Pro Text", "Regular")
-            .or_else(|| figcraft_text::find_face("SF Pro", "Regular"))
-    {
+    if system && let Some(face) = figcraft_text::find_face("SF Pro Text", "Regular").or_else(|| figcraft_text::find_face("SF Pro", "Regular")) {
         fonts.font_data.insert("sf-pro-text".into(), Arc::new(font_data(&face)));
         if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
             list.insert(0, "sf-pro-text".into());
