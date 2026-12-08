@@ -69,7 +69,7 @@ pub fn looks_like_html(text: &str) -> bool {
 /// Command `edit.pasteHtml`: parses HTML/CSS and inserts native FigCraft layers.
 pub fn paste_html(session: &mut Session, params: &Value) -> Result<Value, String> {
     let html = params.get("html").and_then(Value::as_str).ok_or_else(|| "missing `html` parameter".to_string())?;
-    let page = session.ds().map_err(|e| e.to_string())?.doc.pages.first().copied().ok_or_else(|| "no active page".to_string())?;
+    let page = session.page().map_err(|e| e.to_string())?;
     let x = params.get("x").and_then(Value::as_f64).unwrap_or(0.0);
     let y = params.get("y").and_then(Value::as_f64).unwrap_or(0.0);
     let center = params.get("center").and_then(Value::as_bool).unwrap_or(false);

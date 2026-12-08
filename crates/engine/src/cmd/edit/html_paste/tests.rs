@@ -381,3 +381,21 @@ fn google_fonts_are_preserved_and_reported_as_missing_for_store_download() {
         assert!(missing.contains(&"Schibsted Grotesk"), "expected Schibsted Grotesk in missingFonts: {missing:?}");
     }
 }
+
+#[test]
+fn paste_html_inserts_into_active_page_not_always_first_page() {
+    let mut session = Session::new();
+    let page1 = session.page().unwrap();
+    let added = session.execute("page.add", &json!({ "name": "Page 2" })).expect("page.add failed");
+    let page2 = NodeId(added["id"].as_u64().expect("missing page2 id"));
+    session.execute("page.select", &json!({ "id": page2.0 })).expect("page.select failed");
+    assert_eq!(session.page().unwrap(), page2);
+
+    let html = r#"<div data-fc-x="0" data-fc-y="0" data-fc-w="200" data-fc-h="100" style="width:200px;height:100px">Hello page 2</div>"#;
+    let res = paste_html(&mut session, &json!({ "html": html })).expect("paste_html failed");
+    let pasted_id = NodeId(res["ids"][0].as_u64().unwrap());
+
+    let doc = session.doc().unwrap();
+    assert!(doc.node(page1).unwrap().children.is_empty(), "Page 1 must stay empty");
+    assert!(doc.node(page2).unwrap().children.contains(&pasted_id), "pasted root must land on the active Page 2");
+}
