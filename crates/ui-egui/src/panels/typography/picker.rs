@@ -82,6 +82,14 @@ fn downloadable(ui: &Ui, q: &str, installed: usize) -> Vec<String> {
 ///
 /// The search field and those rows stay in place; only the list scrolls. Headers ("Recent",
 /// "All fonts") are as tall as family rows, so the list is uniform and virtualised.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum FontTab {
+    #[default]
+    All,
+    Installed,
+    Google,
+}
+
 pub(crate) fn font_picker(
     ui: &Ui,
     anchor: &egui::Response,
@@ -93,6 +101,7 @@ pub(crate) fn font_picker(
     let just_opened = anchor.clicked();
     let hi_id = Id::unique("font_highlight");
     let q_id = Id::unique("font_query");
+    let tab_id = Id::unique("font_tab");
     let search_id = Id::unique("font_search");
     crate::combo_menu::Menu::new(ui, anchor)
         .height(MENU_HEIGHT)
@@ -121,12 +130,27 @@ pub(crate) fn font_picker(
                     search.request_focus();
                 }
                 ui.data_mut(|d| d.insert_temp(q_id, q.clone()));
+                let mut tab: FontTab = ui.data(|d| d.get_temp(tab_id)).unwrap_or_default();
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    for (t_val, label) in [(FontTab::All, tr("All")), (FontTab::Installed, tr("Installed")), (FontTab::Google, tr("Google"))] {
+                        if ui.selectable_label(tab == t_val, label).clicked() {
+                            tab = t_val;
+                            ui.data_mut(|d| d.insert_temp(tab_id, tab));
+                        }
+                    }
+                });
                 let ql = q.trim().to_lowercase();
                 let all = figcraft_text::family_names();
-                let matches: Vec<String> = all.iter().filter(|f| ql.is_empty() || f.to_lowercase().contains(&ql)).cloned().collect();
-                let store = if ql.is_empty() { Vec::new() } else { downloadable(ui, &ql, all.len()) };
+                let matches: Vec<String> = if tab == FontTab::Google {
+                    Vec::new()
+                } else {
+                    all.iter().filter(|f| ql.is_empty() || f.to_lowercase().contains(&ql)).cloned().collect()
+                };
+                let store =
+                    if tab == FontTab::Installed || (tab == FontTab::All && ql.is_empty()) { Vec::new() } else { downloadable(ui, &ql, all.len()) };
                 let mut rows: Vec<PickRow> = Vec::new();
-                if ql.is_empty() {
+                if ql.is_empty() && tab != FontTab::Google {
                     let recent: Vec<String> =
                         recent_families(ui.ctx()).into_iter().filter(|f| all.iter().any(|a| a.eq_ignore_ascii_case(f))).collect();
                     if !recent.is_empty() {

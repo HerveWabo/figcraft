@@ -19,6 +19,8 @@ pub enum ApiKind {
     Codex,
     /// The person's own OpenCode install (`opencode`), with the providers it is signed in to.
     OpenCode,
+    /// Recraft image and SVG vector generation API.
+    Recraft,
 }
 
 impl ApiKind {
@@ -29,6 +31,7 @@ impl ApiKind {
             ApiKind::ClaudeCode => "Claude Code",
             ApiKind::Codex => "Codex",
             ApiKind::OpenCode => "OpenCode",
+            ApiKind::Recraft => "Recraft",
         }
     }
 
@@ -43,7 +46,7 @@ impl ApiKind {
             ApiKind::ClaudeCode => Some("claude"),
             ApiKind::Codex => Some("codex"),
             ApiKind::OpenCode => Some("opencode"),
-            ApiKind::OpenAiCompletions | ApiKind::AnthropicMessages => None,
+            ApiKind::OpenAiCompletions | ApiKind::AnthropicMessages | ApiKind::Recraft => None,
         }
     }
 }
@@ -186,6 +189,7 @@ impl Provider {
         match self.kind {
             ApiKind::OpenAiCompletions => format!("{root}/chat/completions"),
             ApiKind::AnthropicMessages => format!("{root}/messages"),
+            ApiKind::Recraft => format!("{root}/images/generations"),
             ApiKind::ClaudeCode | ApiKind::Codex | ApiKind::OpenCode => String::new(),
         }
     }
@@ -298,6 +302,14 @@ pub const PRESETS: &[Preset] = &[
         blurb: "Models running on this computer",
         key_url: None,
         prefer: &[],
+    },
+    Preset {
+        name: "Recraft",
+        kind: ApiKind::Recraft,
+        base_url: "https://external.api.recraft.ai/v1",
+        blurb: "Images and editable SVG vectors with an API key",
+        key_url: Some("https://www.recraft.ai/docs/api-reference/getting-started"),
+        prefer: &["recraftv4_1_vector", "recraftv4_1"],
     },
 ];
 

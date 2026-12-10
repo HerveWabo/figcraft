@@ -117,7 +117,7 @@ pub fn status(kind: ApiKind) -> Status {
         }),
         ApiKind::Codex => output(&path, &["login", "status"]).map(|o| !o.to_ascii_lowercase().contains("not logged in")),
         ApiKind::OpenCode => output(&path, &["auth", "list"]).map(|o| o.lines().any(|l| l.contains("stored") || l.contains("environment"))),
-        ApiKind::OpenAiCompletions | ApiKind::AnthropicMessages => None,
+        ApiKind::OpenAiCompletions | ApiKind::AnthropicMessages | ApiKind::Recraft => None,
     };
     match signed_in {
         Some(false) => Status::SignedOut(path),
@@ -265,7 +265,7 @@ pub fn command(turn: &Turn<'_>, files: &[PathBuf]) -> Command {
                 cmd.arg("--").arg(turn.prompt);
             }
         }
-        ApiKind::OpenAiCompletions | ApiKind::AnthropicMessages => {}
+        ApiKind::OpenAiCompletions | ApiKind::AnthropicMessages | ApiKind::Recraft => {}
     }
     cmd
 }
@@ -451,7 +451,7 @@ impl Parser {
                 "error" => out.push(Parsed::Error(s("/message"))),
                 _ => {}
             },
-            ApiKind::OpenAiCompletions | ApiKind::AnthropicMessages => {}
+            ApiKind::OpenAiCompletions | ApiKind::AnthropicMessages | ApiKind::Recraft => {}
         }
         out
     }

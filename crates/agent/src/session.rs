@@ -34,6 +34,8 @@ or two sentences; do not take another screenshot for review.
 pub enum ChatEvent {
     /// Streamed answer text.
     Text(String),
+    /// A generated image or SVG to display inline in the chat.
+    Image { name: String, bytes: Vec<u8> },
     /// A tool call started.
     ToolStart { id: String, name: String, args: Value },
     /// A tool call finished (`text` is a short summary for the card).
@@ -355,6 +357,41 @@ impl Agent {
             }
             ApiKind::AnthropicMessages => {
                 crate::anthropic::stream(&self.http, &self.provider, &self.system, messages, &self.tools, &self.session, &mut on_text, cancel)
+            }
+            ApiKind::Recraft => {
+                let last_user = messages.iter().rev().find(|m| m.role == crate::neutral::Role::User);
+                let prompt = last_user
+                    .map(|m| {
+                        m.blocks
+                            .iter()
+                            .filter_map(|b| match b {
+                                Block::Text(t) => Some(t.as_str()),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default();
+                let images: Vec<&crate::neutral::Image> = last_user
+                    .map(|m| {
+                        m.blocks
+                            .iter()
+                            .filter_map(|b| match b {
+                                Block::Image(img) => Some(img),
+                                _ => None,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let generated = crate::recraft::generate(&self.http, &self.provider, &prompt, &images, cancel)?;
+                let name = format!("recraft.{}", generated.ext);
+                let msg = match &generated.url {
+                    Some(url) => format!("Generated `{}` with Recraft (`{}`):\n{url}", name, generated.model),
+                    None => format!("Generated `{}` with Recraft (`{}`).", name, generated.model),
+                };
+                out(ChatEvent::Image { name, bytes: generated.bytes });
+                on_text(&msg);
+                Ok(crate::Step { text: msg, calls: vec![], usage: crate::Usage::default(), stop: Default::default() })
             }
             ApiKind::ClaudeCode | ApiKind::Codex | ApiKind::OpenCode => Err("a command-line agent runs its own loop".to_string()),
         };

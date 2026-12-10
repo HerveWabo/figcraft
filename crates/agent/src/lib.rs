@@ -19,6 +19,7 @@ pub mod http;
 pub mod mcp_http;
 pub mod neutral;
 pub mod openai;
+pub mod recraft;
 pub mod session;
 pub mod skills;
 pub mod sse;
@@ -244,6 +245,9 @@ pub fn list_models(provider: &Provider) -> Result<Vec<String>, String> {
     let url = format!("{}/models", provider.base_url.trim_end_matches('/'));
     if provider.kind.is_cli() {
         return cli::models(provider.kind).ok_or_else(|| format!("{} keeps its own model list", provider.kind.label()));
+    }
+    if provider.kind == ApiKind::Recraft {
+        return Ok(recraft::MODELS.iter().map(|s| (*s).to_string()).collect());
     }
     let mut headers: Vec<(&str, String)> = match provider.kind {
         ApiKind::AnthropicMessages => vec![("x-api-key", provider.api_key.trim().to_string()), ("anthropic-version", "2023-06-01".to_string())],

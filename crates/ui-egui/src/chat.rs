@@ -27,10 +27,16 @@ use crate::widgets::{self, PAD};
 use crate::{FigApp, a11y, icons};
 
 /// One line of the conversation.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub enum Entry {
     User(String),
     Assistant(String),
+    Image {
+        name: String,
+        bytes: Vec<u8>,
+        #[serde(skip)]
+        thumb: std::cell::OnceCell<egui::TextureHandle>,
+    },
     Tool {
         title: String,
         summary: String,
@@ -186,6 +192,11 @@ pub enum Action {
 
     RemoveImage(usize),
     PasteImage,
+    UploadImage,
+    ImportGenerated {
+        name: String,
+        bytes: Vec<u8>,
+    },
     AttachRender,
     CopyText(String),
     /// Put the last request back in the composer.
@@ -455,6 +466,12 @@ impl Chat {
                 } else {
                     self.entries.push(Entry::Assistant(t));
                 }
+            }
+            ChatEvent::Image { name, bytes } => {
+                if matches!(self.entries.last(), Some(Entry::Assistant(t)) if t.trim().is_empty()) {
+                    self.entries.pop();
+                }
+                self.entries.push(Entry::Image { name, bytes, thumb: std::cell::OnceCell::new() });
             }
             ChatEvent::ToolStart { name, args, .. } => {
                 let title =
@@ -1470,6 +1487,45 @@ impl Chat {
                         *action = Some(Action::SelectLayer(id));
                     }
                 }
+                Entry::Image { name, bytes, thumb } => {
+                    let tex = thumb.get_or_init(|| {
+                        if let Ok(img) = image::load_from_memory(bytes) {
+                            let rgba = img.to_rgba8();
+                            let size = [rgba.width() as usize, rgba.height() as usize];
+                            let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                            ui.ctx().load_texture(format!("recraft-img-{i}"), color, egui::TextureOptions::LINEAR)
+                        } else {
+                            let color = egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT);
+                            ui.ctx().load_texture(format!("recraft-empty-{i}"), color, egui::TextureOptions::NEAREST)
+                        }
+                    });
+                    inset(ui, |ui| {
+                        if tex.size() != [1, 1] {
+                            let max_w = ui.available_width().min(260.0);
+                            let [w, h] = tex.size();
+                            let scale = (max_w / w.max(1) as f32).min(1.0);
+                            ui.image((tex.id(), egui::vec2(w as f32 * scale, h as f32 * scale)));
+                            ui.add_space(4.0);
+                        } else {
+                            ui.label(egui::RichText::new(name.as_str()).small().color(t.text));
+                            ui.add_space(4.0);
+                        }
+                        ui.horizontal(|ui| {
+                            if quiet_button(ui, t, tr("Copy"), tr("Copy image or SVG")) {
+                                if name.ends_with(".svg") {
+                                    *action = Some(Action::CopyText(String::from_utf8_lossy(bytes).into_owned()));
+                                } else if let Ok(img) = image::load_from_memory(bytes) {
+                                    let rgba = img.to_rgba8();
+                                    let size = [rgba.width() as usize, rgba.height() as usize];
+                                    ui.ctx().copy_image(egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()));
+                                }
+                            }
+                            if quiet_button(ui, t, tr("Add to canvas"), tr("Import onto the canvas")) {
+                                *action = Some(Action::ImportGenerated { name: name.clone(), bytes: bytes.clone() });
+                            }
+                        });
+                    });
+                }
                 Entry::Assistant(text) => {
                     if !text.trim().is_empty() {
                         if let Some(code) = assistant_text(ui, t, text) {
@@ -1697,6 +1753,10 @@ impl Chat {
                         crate::right::menu_popup(&attach).show(|ui| {
                             if crate::right::menu_item(ui, tr("Paste image from clipboard"), "") {
                                 *action = Some(Action::PasteImage);
+                                ui.close();
+                            }
+                            if crate::right::menu_item(ui, tr("Upload image…"), "") {
+                                *action = Some(Action::UploadImage);
                                 ui.close();
                             }
                             if has_selection && crate::right::menu_item(ui, tr("Attach the selection as an image"), "") {
@@ -2910,6 +2970,12 @@ fn dispatch(app: &mut FigApp, ctx: &egui::Context, action: Option<Action>) {
             app.chat.images.remove(i);
         }
         Some(Action::PasteImage) => paste_image(app, ctx, false),
+        Some(Action::UploadImage) => upload_image(app, ctx),
+        Some(Action::ImportGenerated { name, bytes }) => {
+            use base64::Engine as _;
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            app.run("file.import", json!({ "data": b64, "name": name }));
+        }
         Some(Action::AttachRender) => attach_render(app, ctx),
         Some(Action::CopyText(text)) => ctx.copy_text(text),
         Some(Action::EditLast) => {
@@ -3511,6 +3577,33 @@ fn show_layers(app: &mut FigApp, ids: &[u64]) {
     }
     app.run("select.set", json!({"ids": on_page}));
     app.run("view.zoomSelection", json!({}));
+}
+
+/// Pick an image file from disk and attach it to the draft.
+fn upload_image(app: &mut FigApp, ctx: &egui::Context) {
+    let ctx = ctx.clone();
+    app.pick_file(tr("Choose image"), &crate::colorpicker::IMAGE_FILES, false, move |app, file| {
+        let name = file
+            .get("name")
+            .and_then(Value::as_str)
+            .or_else(|| file.get("path").and_then(Value::as_str).and_then(|p| std::path::Path::new(p).file_name().and_then(|n| n.to_str())))
+            .unwrap_or("image")
+            .to_string();
+        if let Some(b64) = file.get("data").and_then(Value::as_str) {
+            use base64::Engine as _;
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                app.chat.attach_png(&ctx, name, &bytes);
+                return;
+            }
+        }
+        if let Some(path) = file.get("path").and_then(Value::as_str)
+            && let Ok(bytes) = std::fs::read(path)
+        {
+            app.chat.attach_png(&ctx, name, &bytes);
+            return;
+        }
+        app.chat.error = Some(tr("Could not read that image file.").to_string());
+    });
 }
 
 /// Attach a render of the selected layers.

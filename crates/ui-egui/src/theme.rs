@@ -324,22 +324,24 @@ pub fn on_dark<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
 pub fn install_fonts(ctx: &Context, system: bool, cjk: u8) {
     let mut fonts = FontDefinitions::default();
     let find = |family: &str, style: &str| figcraft_text::CRAFT_FONTS.iter().find(|f| f.family == family && f.style == style).map(|f| f.bytes);
-    let regular = find("Inter", "Regular");
-    let semibold = find("Inter", "SemiBold").or_else(|| find("Inter", "Bold"));
+    let regular = find("Inter", "Regular").map(FontData::from_static).or_else(|| {
+        system.then(|| figcraft_text::find_face("Inter", "Regular")).flatten().filter(|face| face.family == "Inter").map(|face| font_data(&face))
+    });
+    let semibold = find("Inter", "SemiBold").or_else(|| find("Inter", "Bold")).map(FontData::from_static).or_else(|| {
+        system
+            .then(|| figcraft_text::find_face("Inter", "SemiBold").or_else(|| figcraft_text::find_face("Inter", "Bold")))
+            .flatten()
+            .filter(|face| face.family == "Inter")
+            .map(|face| font_data(&face))
+    });
     if let Some(r) = regular {
-        fonts.font_data.insert("inter".into(), Arc::new(FontData::from_static(r)));
+        fonts.font_data.insert("inter".into(), Arc::new(r));
         if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
             list.insert(0, "inter".into());
         }
     }
-    if system && let Some(face) = figcraft_text::find_face("SF Pro Text", "Regular").or_else(|| figcraft_text::find_face("SF Pro", "Regular")) {
-        fonts.font_data.insert("sf-pro-text".into(), Arc::new(font_data(&face)));
-        if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
-            list.insert(0, "sf-pro-text".into());
-        }
-    }
     let sb_name = if let Some(sb) = semibold {
-        fonts.font_data.insert("inter-semibold".into(), Arc::new(FontData::from_static(sb)));
+        fonts.font_data.insert("inter-semibold".into(), Arc::new(sb));
         "inter-semibold"
     } else {
         "inter"

@@ -47,6 +47,18 @@ impl Http {
         self.send(self.agent.post(url), headers, body)
     }
 
+    /// POST raw bytes with a custom Content-Type (e.g. `multipart/form-data`).
+    pub fn post_bytes(&self, url: &str, headers: &[(&str, String)], content_type: &str, body: &[u8]) -> Result<Reply, String> {
+        let mut request = self.agent.post(url).header("content-type", content_type);
+        for (name, value) in headers {
+            request = request.header(*name, value.clone());
+        }
+        let response = request.send(body).map_err(network)?;
+        let status = response.status().as_u16();
+        let body = Box::new(BufReader::new(response.into_body().into_reader()));
+        Ok(Reply { status, body })
+    }
+
     /// GET JSON (model lists), with the response body read whole.
     pub fn get_json(&self, url: &str, headers: &[(&str, String)]) -> Result<Value, String> {
         let mut request = self.agent.get(url);
@@ -61,6 +73,21 @@ impl Http {
             return Err(status_message(status, &text));
         }
         serde_json::from_str(&text).map_err(|e| format!("the endpoint sent something that is not JSON: {e}"))
+    }
+
+    /// GET raw bytes (e.g. downloading a generated image or SVG).
+    pub fn get_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        use std::io::Read as _;
+        let response = self.agent.get(url).call().map_err(network)?;
+        let status = response.status().as_u16();
+        let mut body = response.into_body().into_reader();
+        let mut bytes = Vec::new();
+        body.read_to_end(&mut bytes).map_err(|e| format!("reading the answer failed: {e}"))?;
+        if status >= 400 {
+            let text = String::from_utf8_lossy(&bytes);
+            return Err(status_message(status, &text));
+        }
+        Ok(bytes)
     }
 }
 
