@@ -133,6 +133,7 @@ pub(crate) fn font_picker(
                 let mut tab: FontTab = ui.data(|d| d.get_temp(tab_id)).unwrap_or_default();
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().button_padding = vec2(10.0, 4.0);
                     for (t_val, label) in [(FontTab::All, tr("All")), (FontTab::Installed, tr("Installed")), (FontTab::Google, tr("Google"))] {
                         if ui.selectable_label(tab == t_val, label).clicked() {
                             tab = t_val;

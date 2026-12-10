@@ -293,6 +293,7 @@ impl FigApp {
             }
             dialogs::show(self, &ctx);
             updates_ui::show(self, ui);
+            updates_ui::show_ready_pill(self, ui.ctx());
             // What went wrong while presenting (a widget's plugin failing) shows over it.
             self.toast_ui(&ctx);
             windows::requests(self, &ctx);
@@ -313,6 +314,7 @@ impl FigApp {
             dialogs::keys(self, &ctx);
             dialogs::show(self, &ctx);
             updates_ui::show(self, ui);
+            updates_ui::show_ready_pill(self, ui.ctx());
             self.toast_ui(&ctx);
             windows::requests(self, &ctx);
             shortcuts::clear_field_save_marker(&ctx);
@@ -500,6 +502,7 @@ impl FigApp {
         self.end_pen_outside_design();
         dialogs::show(self, &ctx);
         updates_ui::show(self, ui);
+        updates_ui::show_ready_pill(self, ui.ctx());
         // A scrub that changed speed (the pointer moved up or down) says so at the bottom.
         if let Some(notice) = ctx.data_mut(|d| d.remove_temp::<&'static str>(widgets::scrub_notice_id())) {
             self.toast(i18n::tr(notice));

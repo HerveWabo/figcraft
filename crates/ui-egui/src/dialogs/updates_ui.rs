@@ -97,6 +97,41 @@ pub(crate) fn check(app: &mut FigApp) {
     }
 }
 
+/// Whether a downloaded update is ready to install on restart.
+pub(crate) fn update_ready(app: &FigApp) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.updates_rt.updater.as_ref().is_some_and(|u| matches!(u.status(), Status::Ready))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
+/// Draw a one-click "Update & Restart" pill in the top-right corner when an update is ready.
+pub(crate) fn show_ready_pill(app: &mut FigApp, ctx: &egui::Context) {
+    if !update_ready(app) {
+        return;
+    }
+    let t = crate::theme::Tokens::get(ctx);
+    egui::Area::new(egui::Id::unique("figcraft_update_ready_pill"))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 8.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let btn = egui::Button::new(egui::RichText::new(crate::i18n::tr("Update & Restart")).small().color(egui::Color32::WHITE))
+                .fill(t.accent)
+                .corner_radius(12.0);
+            if ui.add(btn).on_hover_text(crate::i18n::tr("Install the downloaded update and restart FigCraft")).clicked() {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    app.start_pending_update();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        });
+}
+
 pub(crate) fn tick(app: &mut FigApp, ctx: &egui::Context) {
     #[cfg(not(target_arch = "wasm32"))]
     {
