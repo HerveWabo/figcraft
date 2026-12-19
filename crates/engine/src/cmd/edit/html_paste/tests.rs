@@ -399,3 +399,80 @@ fn paste_html_inserts_into_active_page_not_always_first_page() {
     assert!(doc.node(page1).unwrap().children.is_empty(), "Page 1 must stay empty");
     assert!(doc.node(page2).unwrap().children.contains(&pasted_id), "pasted root must land on the active Page 2");
 }
+
+#[test]
+fn document_typography_reaches_nested_text_without_importing_wrapper_frames() {
+    let (doc, id) = paste_and_layout(
+        r#"<html style="font-size:23px"><head><style>body {font-family: 'Instrument Serif'}</style></head><body><p>Story</p></body></html>"#,
+    );
+    let NodeKind::Text(td) = &doc.node(id).unwrap().kind else { panic!("expected text") };
+    assert_eq!(td.style.font_family, "Instrument Serif");
+    assert_eq!(td.style.font_size, 23.0);
+}
+
+#[test]
+fn shorthand_preserves_quoted_family_and_relative_leading_with_later_overrides() {
+    let (doc, id) =
+        paste_and_layout(r#"<p style="font: italic 700 20px / 1.5 'Instrument Serif', serif; font-size: 24px; font-weight: normal">Story</p>"#);
+    let NodeKind::Text(td) = &doc.node(id).unwrap().kind else { panic!("expected text") };
+    assert_eq!(td.style.font_family, "Instrument Serif");
+    assert_eq!(td.style.font_style, "Italic");
+    assert_eq!(td.style.line_height.resolve(td.style.font_size, 1.0), 36.0);
+}
+
+#[test]
+fn explicit_fallback_precedes_an_unrelated_system_face() {
+    figcraft_text::scan_system_fonts();
+    let Some(family) = ["Georgia", "DejaVu Serif", "Liberation Serif", "Times New Roman"].into_iter().find(|f| figcraft_text::has_family(f)) else {
+        return;
+    };
+    let css = format!("'Missing, Display', '{family}', sans-serif");
+    let (chosen, _, missing, _) = resolve_font_family_and_style(Some(&css), 400, false);
+    assert_eq!(chosen, family);
+    assert_eq!(missing.as_deref(), Some("Missing, Display"));
+}
+
+#[test]
+fn css_font_variables_inherit_and_respect_case_and_fallbacks() {
+    let (doc, id) = paste_and_layout(
+        r#"<style>:root { --Brand: 'Instrument Serif'; --brand: Arial }</style>
+    <div style="--heading: var(--Brand)"><p style="font-family:var(--heading), serif;font-size:var(--absent, 27px)">Title</p></div>"#,
+    );
+    let child = doc.node(id).unwrap().children[0];
+    let NodeKind::Text(td) = &doc.node(child).unwrap().kind else { panic!("expected text") };
+    assert_eq!(td.style.font_family, "Instrument Serif");
+    assert_eq!(td.style.font_size, 27.0);
+}
+
+#[test]
+fn captured_words_and_counters_fit_their_own_line() {
+    for text in ["With", "240"] {
+        let style = "font-size:48px;line-height:60px";
+        let (doc, id) = paste_and_layout(&format!(r#"<span style="{style}">{text}</span>"#));
+        let NodeKind::Text(td) = &doc.node(id).unwrap().kind else { panic!("expected text") };
+        let width = figcraft_text::layout(td, None, None).width * 0.88;
+        let (doc, id) =
+            paste_and_layout(&format!(r#"<span data-fc-x="0" data-fc-y="0" data-fc-w="{width}" data-fc-h="60" style="{style}">{text}</span>"#));
+        let node = doc.node(id).unwrap();
+        let NodeKind::Text(td) = &node.kind else { panic!("expected text") };
+        assert_eq!(td.characters, text);
+        assert!(node.size().0 <= width + 0.01);
+        assert_eq!(figcraft_text::layout(td, Some(node.size().0), None).lines.len(), 1, "{text}");
+    }
+}
+
+#[test]
+fn captured_word_spans_form_one_editable_paragraph() {
+    let (doc, id) = paste_and_layout(
+        r#"<p data-fc-x="0" data-fc-y="0" data-fc-w="360" data-fc-h="72" style="font-size:28px;line-height:36px">
+        <span data-fc-x="0" data-fc-y="0" data-fc-w="40" data-fc-h="36">With</span>
+        <span data-fc-x="56" data-fc-y="0">more</span>
+        <span data-fc-x="0" data-fc-y="36"><span data-fc-x="0" data-fc-y="0">experience</span></span>
+    </p>"#,
+    );
+    let node = doc.node(id).unwrap();
+    let NodeKind::Text(td) = &node.kind else { panic!("expected one paragraph") };
+    assert_eq!(td.characters, "With more experience");
+    assert_eq!(td.style.font_size, 28.0);
+    assert_eq!(td.saved_breaks_for(node.size().0), Some(&[10][..]));
+}

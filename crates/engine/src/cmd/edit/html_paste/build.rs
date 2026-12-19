@@ -11,6 +11,55 @@ use super::dom::{DomNode, resolve_styles};
 use super::fonts::{fit_fallback_text_to_browser_box, looks_condensed_font_name, resolve_font_family_and_style, try_condensed_metric_match};
 use super::layout::refine_and_attach_auto_layout;
 
+const TYPOGRAPHY: &[&str] = &[
+    "color",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "font-family",
+    "text-align",
+    "line-height",
+    "letter-spacing",
+    "text-transform",
+    "text-decoration-line",
+];
+
+type Styles = HashMap<String, String>;
+
+/// Animation wrappers often contain a positioned span per word. Only collapse
+/// plain, uniformly styled spans, never decorated boxes or mixed typography.
+fn collect_words<'a>(
+    children: &'a [DomNode],
+    rules: &HashMap<String, Styles>,
+    inherited: &Styles,
+    top: f64,
+    words: &mut Vec<(&'a str, f64)>,
+) -> Option<()> {
+    for child in children {
+        let DomNode::Element { tag, attrs, children, .. } = child else { return None };
+        if tag != "span" || children.is_empty() || !attrs.contains_key("data-fc-x") {
+            return None;
+        }
+        let y = top + attrs.get("data-fc-y")?.parse::<f64>().ok()?;
+        let css = resolve_styles(tag, attrs, rules, inherited);
+        if has_visible_box_style(&css)
+            || css.get("display").is_some_and(|v| v == "none")
+            || TYPOGRAPHY.iter().any(|&key| css.get(key).is_some_and(|v| Some(v) != inherited.get(key)))
+        {
+            return None;
+        }
+        if let [DomNode::Text(word)] = children.as_slice() {
+            if word.contains(char::is_whitespace) {
+                return None;
+            }
+            words.push((word, y));
+        } else {
+            collect_words(children, rules, inherited, y, words)?;
+        }
+    }
+    Some(())
+}
+
 pub(super) fn build_node(
     dom: &DomNode,
     rules: &HashMap<String, HashMap<String, String>>,
@@ -30,7 +79,7 @@ pub(super) fn build_node(
             if matches!(tag.as_str(), "head" | "style" | "title") || attrs.contains_key("data-fc-font-src") {
                 return None;
             }
-            let styles = resolve_styles(tag, attrs, rules);
+            let styles = resolve_styles(tag, attrs, rules, inherited);
             if styles.get("display").is_some_and(|d| d == "none") {
                 return None;
             }
@@ -42,24 +91,14 @@ pub(super) fn build_node(
 
             // Build inherited typography map for children
             let mut next_inherited = inherited.clone();
+            next_inherited.extend(styles.iter().filter(|(k, _)| k.starts_with("--")).map(|(k, v)| (k.clone(), v.clone())));
             // Only apply semantic HTML tag defaults (`<em>`, `<strong>`) to raw hand-written HTML.
             // Browser-captured elements (`data-fc-x`) already carry exact computed `font-style`/`font-weight`,
             // so `<i>`/`<em>` styled with `font-style: normal` must stay upright.
             if !attrs.contains_key("data-fc-x") {
                 apply_semantic_text_defaults(tag, &mut next_inherited);
             }
-            for prop in [
-                "color",
-                "font-size",
-                "font-weight",
-                "font-style",
-                "font-family",
-                "text-align",
-                "line-height",
-                "letter-spacing",
-                "text-transform",
-                "text-decoration-line",
-            ] {
+            for &prop in TYPOGRAPHY {
                 if let Some(v) = styles.get(prop) {
                     next_inherited.insert(prop.to_string(), v.clone());
                 }
@@ -87,9 +126,25 @@ pub(super) fn build_node(
                 return Some(build_input_node(&input_ctx, out, pending_images));
             }
 
+            let mut words = Vec::new();
+            let paragraph = if fc_w.is_some()
+                && fc_h.is_some()
+                && (matches!(tag.as_str(), "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+                    || (matches!(tag.as_str(), "div" | "span") && !styles.get("display").is_some_and(|d| d.contains("flex") || d.contains("grid"))))
+                && collect_words(children, rules, &next_inherited, 0.0, &mut words).is_some()
+                && (words.len() >= 3 || (tag == "p" && words.len() >= 2))
+                && words.iter().any(|(word, _)| word.chars().count() > 1 && word.chars().any(char::is_alphabetic))
+            {
+                Some(words.iter().map(|(word, _)| *word).collect::<Vec<_>>().join(" "))
+            } else {
+                None
+            };
+            let text = match children.as_slice() {
+                [DomNode::Text(txt)] => Some(txt.as_str()),
+                _ => paragraph.as_deref(),
+            };
             if !has_visible_box_style(&styles)
-                && children.len() == 1
-                && let DomNode::Text(txt) = &children[0]
+                && let Some(txt) = text
             {
                 let idx = out.len();
                 let mut text_styles = next_inherited.clone();
@@ -97,6 +152,23 @@ pub(super) fn build_node(
                 let w = fc_w.or_else(|| styles.get("width").and_then(|v| parse_px(v)));
                 let h = fc_h.or_else(|| styles.get("height").and_then(|v| parse_px(v)));
                 let mut node = make_text_node(txt, &text_styles, tag, w, h);
+                if let (Some(width), Some(height), NodeKind::Text(td)) = (fc_w, fc_h, &mut node.kind) {
+                    if paragraph.is_some() {
+                        let mut starts = Vec::new();
+                        let mut offset = 0;
+                        let mut row = words[0].1;
+                        for (word, y) in words {
+                            if y > row + td.style.font_size * 0.5 {
+                                starts.push(offset);
+                                row = y;
+                            }
+                            offset += word.chars().count() + 1;
+                        }
+                        td.save_breaks_in(starts, width, height);
+                    } else {
+                        fit_captured_word(td, width, height);
+                    }
+                }
                 node.id = NodeId(idx as u64);
                 if let (Some(x), Some(y)) = (fc_x, fc_y) {
                     node.transform = figcraft_geom::Affine::translate((x, y));
@@ -377,6 +449,29 @@ fn apply_heading_defaults(tag: &str, styles: &mut HashMap<String, String>) {
     }
 }
 
+/// Snapshot can position every word independently. A wrapped last glyph then
+/// lands on the next row, which already has its own positioned words.
+fn fit_captured_word(td: &mut TextData, width: f64, height: f64) {
+    let size = td.style.font_size;
+    let leading = td.style.line_height.resolve(size, 1.2);
+    if td.characters.contains(char::is_whitespace) || height > leading * 1.5 || width < 1.0 {
+        return;
+    }
+    let natural = figcraft_text::layout(td, None, None).width;
+    if natural <= width || natural > width * 1.5 {
+        return;
+    }
+    // Leave a fraction of a pixel for rounding. Fixed letter spacing doesn't
+    // scale with the font, so recheck the actual shaped result.
+    td.style.font_size *= (width - 0.25) / natural;
+    for _ in 0..3 {
+        if figcraft_text::layout(td, Some(width), None).lines.len() <= 1 {
+            return;
+        }
+        td.style.font_size *= 0.98;
+    }
+}
+
 fn make_text_node(text: &str, styles: &HashMap<String, String>, name: &str, explicit_w: Option<f64>, explicit_h: Option<f64>) -> Node {
     let font_size = styles.get("font-size").and_then(|v| parse_px(v)).unwrap_or(16.0);
     let weight = styles
@@ -407,8 +502,14 @@ fn make_text_node(text: &str, styles: &HashMap<String, String>, name: &str, expl
     data.style.font_family = resolved_family;
     data.style.font_style = resolved_style;
     data.style.font_size = font_size;
-    if let Some(lh) = styles.get("line-height").and_then(|v| parse_px(v)) {
-        data.style.line_height = LineHeight::Pixels(lh);
+    if let Some(lh) = styles.get("line-height") {
+        data.style.line_height = if let Ok(scale) = lh.parse::<f64>() {
+            LineHeight::Percent(scale * 100.0)
+        } else if let Some(percent) = lh.strip_suffix('%').and_then(|v| v.parse().ok()) {
+            LineHeight::Percent(percent)
+        } else {
+            parse_px(lh).map_or(LineHeight::Auto, LineHeight::Pixels)
+        };
     }
     if let Some(ls) = styles.get("letter-spacing").and_then(|v| parse_px(v)) {
         data.style.letter_spacing = LetterSpacing::Pixels(ls);

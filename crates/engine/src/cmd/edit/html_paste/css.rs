@@ -191,28 +191,28 @@ pub(super) fn apply_borders(node: &mut Node, styles: &HashMap<String, String>) {
     }
 }
 
-fn split_top_level_commas(s: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut depth = 0i32;
-    let mut start = 0usize;
-    for (i, ch) in s.char_indices() {
-        match ch {
+/// Keep quoted names and function arguments intact in lists and declarations.
+pub(super) fn split_css(s: &str, separator: char) -> impl Iterator<Item = &str> {
+    let mut quote = None;
+    let mut depth = 0usize;
+    let mut escaped = false;
+    s.split(move |c| {
+        if std::mem::take(&mut escaped) {
+            return false;
+        }
+        match c {
+            '\\' => escaped = true,
+            _ if quote == Some(c) => quote = None,
+            _ if quote.is_some() => {}
+            '"' | '\'' => quote = Some(c),
             '(' => depth += 1,
-            ')' => depth = (depth - 1).max(0),
-            ',' if depth == 0 => {
-                parts.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
+            ')' => depth = depth.saturating_sub(1),
+            _ => return depth == 0 && c == separator,
         }
-    }
-    if start <= s.len() {
-        let tail = s[start..].trim();
-        if !tail.is_empty() {
-            parts.push(tail);
-        }
-    }
-    parts
+        false
+    })
+    .map(str::trim)
+    .filter(|v| !v.is_empty())
 }
 
 pub(super) fn parse_linear_gradient(bg: &str, w: f64, h: f64) -> Option<Gradient> {
@@ -235,7 +235,7 @@ pub(super) fn parse_linear_gradient(bg: &str, w: f64, h: f64) -> Option<Gradient
         }
     }
     let inner = &rest[..end_idx?];
-    let parts = split_top_level_commas(inner);
+    let parts: Vec<_> = split_css(inner, ',').collect();
     if parts.len() < 2 {
         return None;
     }
@@ -311,7 +311,7 @@ pub(super) fn apply_box_shadows(node: &mut Node, styles: &HashMap<String, String
     if raw.trim().eq_ignore_ascii_case("none") {
         return;
     }
-    for part in split_top_level_commas(raw) {
+    for part in split_css(raw, ',') {
         let mut inset = false;
         let mut color: Option<Color> = None;
         let mut rest = part.trim().to_string();

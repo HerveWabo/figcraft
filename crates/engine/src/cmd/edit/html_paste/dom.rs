@@ -6,21 +6,20 @@ pub(super) enum DomNode {
     Text(String),
 }
 
-pub(super) fn find_body_children(nodes: &[DomNode]) -> Vec<&DomNode> {
-    for n in nodes {
-        if let DomNode::Element { tag, children, .. } = n {
-            if tag == "body" {
-                return children.iter().collect();
-            }
-            if tag == "html" {
-                let inner = find_body_children(children);
-                if !inner.is_empty() {
-                    return inner;
-                }
-            }
+/// Flatten document wrappers while retaining their inherited CSS.
+pub(super) fn document_content<'a>(
+    mut nodes: &'a [DomNode],
+    rules: &HashMap<String, HashMap<String, String>>,
+) -> (&'a [DomNode], HashMap<String, String>) {
+    let mut styles = rules.get(":root").cloned().unwrap_or_default();
+    styles.retain(|k, _| k.starts_with("--"));
+    for wrapper in ["html", "body"] {
+        if let Some(DomNode::Element { attrs, children, .. }) = nodes.iter().find(|n| matches!(n, DomNode::Element {tag,..} if tag == wrapper)) {
+            styles.extend(resolve_styles(wrapper, attrs, rules, &styles));
+            nodes = children;
         }
     }
-    nodes.iter().collect()
+    (nodes, styles)
 }
 
 pub(super) fn parse_html(input: &str) -> Vec<DomNode> {
@@ -43,7 +42,7 @@ fn parse_nodes(input: &str, pos: &mut usize, stop_tag: Option<&str>) -> Vec<DomN
                 continue;
             }
             // Doctype
-            if input[*pos..].to_ascii_lowercase().starts_with("<!doctype") {
+            if input[*pos..].get(..9).is_some_and(|s| s.eq_ignore_ascii_case("<!doctype")) {
                 if let Some(end) = input[*pos..].find('>') {
                     *pos += end + 1;
                 } else {
@@ -239,15 +238,49 @@ fn parse_css_stylesheet(css: &str, out: &mut HashMap<String, HashMap<String, Str
     }
 }
 
+/// Expand in declaration order so later longhands can override the shorthand.
+fn expand_font(mut rest: &str, map: &mut HashMap<String, String>) {
+    let (mut style, mut weight, mut leading) = ("normal", "normal", "normal");
+    loop {
+        let (word, tail) = rest.split_at(rest.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(rest.len()));
+        rest = tail.trim_start();
+        match word.to_ascii_lowercase().as_str() {
+            "normal" | "small-caps" => continue,
+            "italic" | "oblique" => style = word,
+            "bold" | "bolder" | "lighter" => weight = word,
+            _ if word.parse::<u16>().is_ok_and(|w| (1..=1000).contains(&w)) => weight = word,
+            _ if super::css::parse_px(word).is_some() => {
+                if let Some(after) = rest.strip_prefix('/') {
+                    let Some((height, family)) = after.trim_start().split_once(char::is_whitespace) else { return };
+                    leading = height;
+                    rest = family.trim_start();
+                }
+                if !rest.is_empty() {
+                    for (key, value) in
+                        [("font-size", word), ("font-style", style), ("font-weight", weight), ("line-height", leading), ("font-family", rest)]
+                    {
+                        map.insert(key.into(), value.into());
+                    }
+                }
+                return;
+            }
+            _ => return,
+        }
+    }
+}
+
 fn parse_css_decls(decls: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    for item in decls.split(';') {
+    for item in super::css::split_css(decls, ';') {
         let Some((k, v)) = item.split_once(':') else {
             continue;
         };
-        let key = k.trim().to_ascii_lowercase();
+        let key = k.trim();
+        let key = if key.starts_with("--") { key.to_owned() } else { key.to_ascii_lowercase() };
         let val = v.trim().to_string();
-        if !key.is_empty() && !val.is_empty() {
+        if key == "font" {
+            expand_font(&val, &mut map);
+        } else if !key.is_empty() && !val.is_empty() {
             map.insert(key, val);
         }
     }
@@ -258,6 +291,7 @@ pub(super) fn resolve_styles(
     tag: &str,
     attrs: &HashMap<String, String>,
     rules: &HashMap<String, HashMap<String, String>>,
+    inherited: &HashMap<String, String>,
 ) -> HashMap<String, String> {
     let mut merged = HashMap::new();
     if let Some(r) = rules.get(tag) {
@@ -280,5 +314,39 @@ pub(super) fn resolve_styles(
     if let Some(inline) = attrs.get("style") {
         merged.extend(parse_css_decls(inline));
     }
+    // Resolve against the winning declarations, independent of their order.
+    let mut vars = inherited.iter().filter(|(k, _)| k.starts_with("--")).map(|(k, v)| (k.as_str(), v.as_str())).collect::<HashMap<_, _>>();
+    vars.extend(merged.iter().filter(|(k, _)| k.starts_with("--")).map(|(k, v)| (k.as_str(), v.as_str())));
+    let updates: Vec<_> = merged
+        .iter()
+        .filter(|(k, v)| v.starts_with("var(") || (*k == "font-family" && v.contains("var(")))
+        .map(|(k, v)| {
+            let mut budget = 32;
+            let value = if k == "font-family" {
+                super::css::split_css(v, ',')
+                    .map(|part| resolve_var(part, &vars, &mut budget))
+                    .collect::<Option<Vec<_>>>()
+                    .map(|parts| parts.join(", "))
+            } else {
+                resolve_var(v, &vars, &mut budget).map(str::to_owned)
+            };
+            (k.clone(), value)
+        })
+        .collect();
+    for (key, value) in updates {
+        if let Some(value) = value {
+            merged.insert(key, value);
+        } else {
+            merged.remove(&key);
+        }
+    }
     merged
+}
+
+/// Resolve whole-value references without expanding arbitrary CSS expressions.
+fn resolve_var<'a>(value: &'a str, vars: &HashMap<&str, &'a str>, budget: &mut usize) -> Option<&'a str> {
+    let Some(inner) = value.strip_prefix("var(").and_then(|v| v.strip_suffix(')')) else { return Some(value) };
+    *budget = budget.checked_sub(1)?;
+    let (name, fallback) = inner.split_once(',').map_or((inner, None), |(n, f)| (n, Some(f.trim())));
+    vars.get(name.trim()).and_then(|v| resolve_var(v, vars, budget)).or_else(|| fallback.and_then(|v| resolve_var(v, vars, budget)))
 }

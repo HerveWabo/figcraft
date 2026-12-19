@@ -12,7 +12,7 @@ mod layout;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use figcraft_doc::{ImageData, Node, NodeId, NodeKind};
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::Session;
 use build::build_node;
-use dom::{collect_style_rules, find_body_children, parse_html};
+use dom::{collect_style_rules, document_content, parse_html};
 use fonts::load_embedded_fonts;
 
 pub fn looks_like_html(text: &str) -> bool {
@@ -83,10 +83,9 @@ pub fn paste_html(session: &mut Session, params: &Value) -> Result<Value, String
     let mut root_indices: Vec<usize> = Vec::new();
 
     // If there is a <body>, convert its children; otherwise convert top-level elements.
-    let targets = find_body_children(&dom);
-    let empty_inherited = HashMap::new();
+    let (targets, inherited) = document_content(&dom, &css_rules);
     for elem in targets {
-        if let Some(idx) = build_node(elem, &css_rules, &empty_inherited, &mut nodes, &mut pending_images) {
+        if let Some(idx) = build_node(elem, &css_rules, &inherited, &mut nodes, &mut pending_images) {
             root_indices.push(idx);
         }
     }

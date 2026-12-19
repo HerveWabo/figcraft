@@ -9,7 +9,6 @@ pub(super) fn load_embedded_fonts(nodes: &[DomNode]) {
             if let Some(src) = attrs.get("data-fc-font-src")
                 && let Some((_, b64)) = src.strip_prefix("data:").and_then(|s| s.split_once(";base64,"))
                 && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim())
-                && bytes.len() >= 4096
             {
                 let _ = figcraft_text::load_font_bytes(bytes);
             }
@@ -277,122 +276,56 @@ pub(super) fn resolve_font_family_and_style(
 ) -> (String, String, Option<String>, FontCategory) {
     figcraft_text::scan_system_fonts();
 
-    let mut primary_requested: Option<String> = None;
-    let mut css_fallbacks: Vec<String> = Vec::new();
-    let mut is_mono = false;
-    let mut is_serif = false;
-
-    if let Some(raw) = css_family {
-        for part in raw.split(',') {
-            let clean = part.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-            if clean.is_empty() {
-                continue;
-            }
-            let lower = clean.to_ascii_lowercase();
-            match lower.as_str() {
-                "monospace" | "ui-monospace" => {
-                    is_mono = true;
-                    continue;
+    let mut category = FontCategory::Sans;
+    let mut names = Vec::new();
+    for part in super::css::split_css(css_family.unwrap_or_default(), ',') {
+        match part.to_ascii_lowercase().as_str() {
+            "monospace" | "ui-monospace" => category = FontCategory::Mono,
+            "serif" | "ui-serif" => category = FontCategory::Serif,
+            "sans-serif" | "system-ui" | "-apple-system" | "blinkmacsystemfont" | "ui-sans-serif" => {}
+            _ => {
+                let name = part.trim_matches(['"', '\'']).trim();
+                if !name.is_empty() {
+                    names.push(name);
                 }
-                "serif" | "ui-serif" => {
-                    is_serif = true;
-                    continue;
-                }
-                "sans-serif" | "system-ui" | "-apple-system" | "ui-sans-serif" => continue,
-                _ => {}
-            }
-            if primary_requested.is_none() {
-                primary_requested = Some(clean.to_string());
-            } else {
-                css_fallbacks.push(clean.to_string());
             }
         }
     }
+    let primary = names.first().copied();
+    // Captures sometimes end even a display serif stack with sans-serif.
+    if primary.is_some_and(looks_mono_font_name) {
+        category = FontCategory::Mono;
+    } else if primary.is_some_and(looks_serif_font_name) {
+        category = FontCategory::Serif;
+    }
 
-    // Many web builders emit a generic `sans-serif` fallback even for serif/mono display fonts
-    // (e.g. `"Instrument Serif", sans-serif`). Prefer the primary font name's classification.
-    let category = if let Some(ref primary) = primary_requested {
-        if looks_mono_font_name(primary) {
-            FontCategory::Mono
-        } else if looks_serif_font_name(primary) {
-            FontCategory::Serif
-        } else if is_mono {
-            FontCategory::Mono
-        } else if is_serif {
-            FontCategory::Serif
-        } else {
-            FontCategory::Sans
+    if let Some(family) = primary {
+        if let Some((style, score)) = best_style_for_family(family, target_weight, italic)
+            && score < 10_000
+        {
+            return (family.into(), style, None, category);
         }
-    } else if is_mono {
-        FontCategory::Mono
-    } else if is_serif {
-        FontCategory::Serif
-    } else {
-        FontCategory::Sans
-    };
-
-    // 1. Exact primary match installed/loaded (including embedded @font-face fonts),
-    //    provided it actually supplies the requested italic/upright slant.
-    if let Some(ref primary) = primary_requested
-        && figcraft_text::has_family(primary)
-        && let Some((style, score)) = best_style_for_family(primary, target_weight, italic)
-        && score < 10_000
-    {
-        return (primary.clone(), style, None, category);
+        // Retain downloadable names for the missing-font workflow.
+        if crate::fonts::source(family).is_some() {
+            return (family.into(), style_name_for(target_weight, italic), None, category);
+        }
     }
 
-    // 1.5. Primary is in FigCraft's font store (Google Fonts / Noto): keep the exact family name
-    //      so it can be auto-downloaded (when downloads are allowed) or installed via Missing fonts
-    //      with one click instead of being permanently replaced by a fallback.
-    if let Some(ref primary) = primary_requested
-        && crate::fonts::source(primary).is_some()
-    {
-        return (primary.clone(), style_name_for(target_weight, italic), None, category);
-    }
-
-    // 2. Primary is missing: pick the fallback family that best preserves category, weight & italic
-    // (e.g. `Inter, Arial, sans-serif` weight 500 prefers SF Pro / Helvetica Neue Medium over Arial Regular).
-    let mut candidates: Vec<String> = Vec::new();
     let system_fallbacks: &[&str] = match category {
         FontCategory::Mono => &["SF Mono", "Menlo", "JetBrains Mono", "Monaco", "Courier New"],
         FontCategory::Serif => &["Times New Roman", "Georgia", "Baskerville", "Bodoni 72", "Palatino"],
         FontCategory::Sans => &["Inter", "SF Pro Display", "SF Pro Text", "Helvetica Neue", "Arial"],
     };
-    for f in system_fallbacks {
-        candidates.push((*f).to_string());
-    }
-    for f in css_fallbacks {
-        if !candidates.iter().any(|c| c.eq_ignore_ascii_case(&f)) {
-            candidates.push(f);
-        }
-    }
-
-    let mut best: Option<(String, String, u32)> = None;
-    for (idx, fam) in candidates.into_iter().enumerate() {
-        if !figcraft_text::has_family(&fam) {
-            continue;
-        }
-        if let Some((style, style_score)) = best_style_for_family(&fam, target_weight, italic) {
-            let total_score = style_score + (idx as u32) * 15;
-            if best.as_ref().is_none_or(|(_, _, s)| total_score < *s) {
-                best = Some((fam, style, total_score));
-            }
-        }
-    }
-
-    if let Some((fam, style, _)) = best {
-        return (fam, style, primary_requested, category);
-    }
-
-    let fallback_style = match (target_weight, italic) {
-        (700.., true) => "Bold Italic",
-        (700.., false) => "Bold",
-        (600..700, true) => "SemiBold Italic",
-        (600..700, false) => "SemiBold",
-        (500..600, true) => "Medium Italic",
-        (500..600, false) => "Medium",
-        (_, true) => "Italic",
-        (_, false) => "Regular",
-    };
-    ("Inter".to_string(), fallback_style.to_string(), primary_requested, category)
+    // Prefer CSS order for equivalent faces, but preserve the requested weight and slant.
+    let best = names
+        .into_iter()
+        .skip(1)
+        .chain(system_fallbacks.iter().copied())
+        .filter_map(|family| {
+            let (style, score) = best_style_for_family(family, target_weight, italic)?;
+            Some((family, style, score))
+        })
+        .min_by_key(|(_, _, score)| *score);
+    let (family, style, _) = best.unwrap_or_else(|| ("Inter", style_name_for(target_weight, italic), 0));
+    (family.into(), style, primary.map(str::to_owned), category)
 }
