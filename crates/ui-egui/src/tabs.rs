@@ -143,7 +143,7 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
         });
         let preferred: Vec<f32> = document_tabs.iter().map(|&i| preferred_width(app, i)).collect();
         // Leave the new-tab button, bell, theme toggle, window controls and a draggable gap free.
-        let room = (rect.max.x - end_w - 70.0 - x - 34.0 - BELL_ROOM).max(0.0);
+        let room = (rect.max.x - end_w - 70.0 - x - 34.0 - BELL_ROOM - update_room()).max(0.0);
         let present_pref: Vec<f32> = app.ui.presents.iter().map(present_tab_width).collect();
         let present_on = app.ui.present.as_ref().and(app.ui.present_active);
         let active_present = present_on.and_then(|id| app.ui.presents.iter().position(|p| p.id == id));
@@ -308,6 +308,39 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
     });
 }
 
+fn update_room() -> f32 {
+    if cfg!(target_arch = "wasm32") || crate::channel::is_nightly() { 0.0 } else { BELL_ROOM }
+}
+
+fn update_button(app: &mut FigApp, ui: &mut Ui, t: &Tokens, rect: Rect) {
+    let label = tr("Check for updates…");
+    let response = ui.interact(rect, ui.scope_id().with("desktop_update"), Sense::click()).tip(label);
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, CornerRadius::same(5), t.hover);
+    }
+    let p = ui.painter();
+    let c = rect.center();
+    let stroke = Stroke::new(1.6, t.icon);
+    p.line_segment([c + vec2(0.0, -8.0), c + vec2(0.0, 3.0)], stroke);
+    for side in [-1.0, 1.0] {
+        p.line_segment([c + vec2(side * 5.0, -2.0), c + vec2(0.0, 3.0)], stroke);
+    }
+    p.line_segment([c + vec2(-7.0, 7.0), c + vec2(7.0, 7.0)], stroke);
+    if response.clicked() && !app.control_synthetic {
+        #[cfg(target_os = "macos")]
+        if let Some(helper) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/update-main.command")))
+            && helper.is_file()
+        {
+            match std::process::Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(helper).status() {
+                Ok(status) if status.success() => app.toast(tr("Review the latest build in Terminal.")),
+                _ => app.toast(tr("Could not open the desktop updater in Terminal.")),
+            }
+            return;
+        }
+        crate::menus::invoke(app, "help.checkForUpdates");
+    }
+}
+
 /// The new-tab button at `x` after the last tab, the bell and the theme toggle at the strip's end
 /// (`end_w` from the bar's edge, for the window buttons), and the draggable gap between them; all
 /// laid out from the strip's start and mirrored across the bar `rect` in a right-to-left window.
@@ -329,9 +362,14 @@ fn strip_end(app: &mut FigApp, ui: &mut Ui, t: &Tokens, rect: Rect, x: f32, end_
     // The bell before the theme toggle, on its left (its right when mirrored).
     let fx = |x: f32| crate::widgets::flip_x(rtl, rect, x);
     let bell_at = pos2(fx(fx(theme_r.center().x) - BELL_ROOM), theme_r.center().y);
-    let bell_r = crate::notices::bell(app, ui, t, bell_at, BAR_BUTTON, BAR_ICON);
+    let mut edge = crate::notices::bell(app, ui, t, bell_at, BAR_BUTTON, BAR_ICON);
+    if update_room() > 0.0 {
+        let center = pos2(fx(fx(bell_at.x) - BELL_ROOM), bell_at.y);
+        edge = Rect::from_center_size(center, Vec2::splat(BAR_BUTTON));
+        update_button(app, ui, t, edge);
+    }
     if app.ui.title_bar != TitleBar::Native {
-        let (from, to) = if rtl { (bell_r.max.x, nr.min.x) } else { (nr.max.x, bell_r.min.x) };
+        let (from, to) = if rtl { (edge.max.x, nr.min.x) } else { (nr.max.x, edge.min.x) };
         drag_free_space(ui, rect, from, to);
     }
 }

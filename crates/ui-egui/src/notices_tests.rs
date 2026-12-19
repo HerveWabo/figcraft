@@ -108,3 +108,19 @@ fn the_control_channel_opens_closes_and_clears_the_list() {
     let cleared = set(&mut u, json!("clear")).unwrap();
     assert_eq!(cleared["notices"]["items"], json!([]));
 }
+
+#[test]
+fn desktop_update_button_has_its_own_target_beside_the_bell() {
+    if crate::channel::is_nightly() || cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let mut u = Ui::new(Session::new());
+    u.app.run("file.new", json!({}));
+    u.ctx.enable_accesskit();
+    u.frame(vec![]);
+    let update = at(&mut u, "Check for updates…");
+    let bell = at(&mut u, "Notifications");
+    assert!(update.x < bell.x && (update.y - bell.y).abs() < 1.0);
+    click(&mut u, bell);
+    assert!(u.app.ui.notices.is_open());
+}
